@@ -37,7 +37,7 @@ const PROVIDERS = {
     // 대시보드에 'Gemini' 이름으로 저장된 시크릿도 인정 (공식 이름은 GEMINI_API_KEY)
     altKeyEnvs: ["Gemini"],
     modelEnv: "GEMINI_MODEL",
-    defaultModel: "gemini-2.5-flash",
+    defaultModel: "gemini-3.5-flash-lite",
     label: "Google Gemini",
     where: "https://aistudio.google.com/apikey",
   },

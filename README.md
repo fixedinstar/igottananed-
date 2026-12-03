@@ -55,7 +55,7 @@ python3 server.py
 
 | 부르는 말 | 서비스 | 키 환경변수 | 기본 모델 | 키 발급 |
 |---|---|---|---|---|
-| `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` | https://aistudio.google.com/apikey |
+| `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` | https://aistudio.google.com/apikey |
 | `@그록` `@groq` | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | https://console.groq.com/keys |
 | `@깃허브` `@github` | GitHub Models | `GITHUB_MODELS_TOKEN` | `gpt-4o-mini` | https://github.com/settings/tokens |
 | `@다같이` `@all` | 위 3종 중 켜진 것 전부 | — | — | — |
@@ -159,7 +159,7 @@ python3 server.py
   "version": "2",
   "ais": [
     { "name": "제미나이", "label": "Google Gemini", "env": "GEMINI_API_KEY",
-      "model": "gemini-2.5-flash", "configured": true, "where": "https://aistudio.google.com/apikey" },
+      "model": "gemini-3.5-flash-lite", "configured": true, "where": "https://aistudio.google.com/apikey" },
     { "name": "그록", "label": "Groq", "env": "GROQ_API_KEY",
       "model": "llama-3.3-70b-versatile", "configured": false, "where": "https://console.groq.com/keys" }
   ],
