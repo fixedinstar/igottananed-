@@ -34,6 +34,8 @@ const PROVIDERS = {
   "제미나이": {
     aliases: ["제미나이", "gemini"],
     keyEnv: "GEMINI_API_KEY",
+    // 대시보드에 'Gemini' 이름으로 저장된 시크릿도 인정 (공식 이름은 GEMINI_API_KEY)
+    altKeyEnvs: ["Gemini"],
     modelEnv: "GEMINI_MODEL",
     defaultModel: "gemini-2.5-flash",
     label: "Google Gemini",
@@ -165,7 +167,13 @@ async function appendMessages(env, k, entries) {
 function providerConfig(env, name) {
   const p = PROVIDERS[name];
   if (!p) return null;
-  const key = String(env[p.keyEnv] || "").trim();
+  let key = String(env[p.keyEnv] || "").trim();
+  if (!key && Array.isArray(p.altKeyEnvs)) {
+    for (const alt of p.altKeyEnvs) {
+      key = String(env[alt] || "").trim();
+      if (key) break;
+    }
+  }
   if (!key) return null;
   const model = String(env[p.modelEnv] || "").trim() || p.defaultModel;
   return { name: name, key: key, model: model, label: p.label };

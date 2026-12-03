@@ -92,6 +92,7 @@ npx wrangler secret put GITHUB_MODELS_TOKEN
 npx wrangler deploy                            # 시크릿 반영 확인
 ```
 
+- 대시보드 시크릿 이름을 `Gemini`로 저장해 둔 경우에도 Worker가 그대로 읽습니다. 새로 넣을 때는 `GEMINI_API_KEY` 이름을 쓰세요.
 - 모델명을 바꾸려면 대시보드 **Settings → Variables** 에 일반 변수 `GEMINI_MODEL` / `GROQ_MODEL` / `GITHUB_MODEL` 추가 후 재배포
 - 키를 지우려면 `npx wrangler secret delete GEMINI_API_KEY`
 - 상태 확인: `curl https://<배포주소>/api/status`
