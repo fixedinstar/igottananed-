@@ -1,14 +1,34 @@
 #!/usr/bin/env python3
-"""AI 협업실 v1 — 로컬/Render에서 바로 돌아가는 Flask + SQLite 서버.
+"""AI 협업실 v2 — 로컬/Render에서 바로 돌아가는 Flask + SQLite 서버.
+
+v2에서 달라진 점
+  - 무료 AI 3종(제미나이·그록·깃허브)을 @멘션으로 자동 호출
+  - 키가 없으면 500 대신 방에 짧은 안내 메시지를 남김
+  - 답장 생성은 백그라운드 스레드에서 → POST /api/send 는 즉시 응답, 화면은 3초 폴링으로 수신
 
 실행:
     python3 server.py                 # http://localhost:8000
     PORT=3000 python3 server.py
+
+환경변수:
+    GEMINI_API_KEY        Google AI Studio 키
+    GEMINI_MODEL          기본 gemini-2.5-flash
+    GROQ_API_KEY          Groq Console 키
+    GROQ_MODEL            기본 llama-3.3-70b-versatile
+    GITHUB_MODELS_TOKEN   GitHub PAT (models:read)
+    GITHUB_MODEL          기본 gpt-4o-mini
+    DB_PATH, PORT, DEFAULT_ROOM
 """
+import contextlib
 import datetime
 import html
+import json
 import os
+import re
 import sqlite3
+import threading
+import urllib.error
+import urllib.request
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
@@ -17,28 +37,77 @@ DB_PATH = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "room.db"))
 PORT = int(os.environ.get("PORT", "8000"))
 DEFAULT_ROOM = os.environ.get("DEFAULT_ROOM", "main")
 MAX_TEXT = 8000
+REPLY_MAX = 2000
+CONTEXT_LIMIT = 15
 
-BASE_MEMBERS = ["연주", "피클", "챗GPT", "클로드", "제미나이"]
+# 방에 참여하는 이름 (자동 응답 AI 3종 포함)
+BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "깃허브"]
+# AI가 쓴 메시지에는 자동 응답을 걸지 않는다(무한 루프 방지)
+BOT_NAMES = {"피클", "챗GPT", "클로드", "제미나이", "그록", "깃허브"}
+
 MEMBER_ALIASES = {
     "pickle": "피클", "피클": "피클",
     "chatgpt": "챗GPT", "gpt": "챗GPT", "챗gpt": "챗GPT",
     "claude": "클로드", "클로드": "클로드",
     "gemini": "제미나이", "제미나이": "제미나이",
+    "groq": "그록", "grok": "그록", "그록": "그록",
+    "github": "깃허브", "깃허브": "깃허브",
     "yeonju": "연주", "연주": "연주",
 }
+
+# 무료 AI 3종 설정
+PROVIDERS = {
+    "제미나이": {
+        "aliases": ["제미나이", "gemini"],
+        "env": "GEMINI_API_KEY",
+        "model_env": "GEMINI_MODEL",
+        "default_model": "gemini-2.5-flash",
+        "where": "https://aistudio.google.com/apikey",
+        "label": "Google Gemini",
+    },
+    "그록": {
+        "aliases": ["그록", "groq"],
+        "env": "GROQ_API_KEY",
+        "model_env": "GROQ_MODEL",
+        "default_model": "llama-3.3-70b-versatile",
+        "where": "https://console.groq.com/keys",
+        "label": "Groq",
+    },
+    "깃허브": {
+        "aliases": ["깃허브", "github"],
+        "env": "GITHUB_MODELS_TOKEN",
+        "model_env": "GITHUB_MODEL",
+        "default_model": "gpt-4o-mini",
+        "where": "https://github.com/settings/tokens",
+        "label": "GitHub Models",
+    },
+}
+PROVIDER_ORDER = ["제미나이", "그록", "깃허브"]
+
+SYSTEM_PROMPT = (
+    "너는 AI 협업실의 {name}이야. 최근 대화를 보고 핵심만 간결하게 답해 줘. "
+    "답은 한국어로, 6문장 이내로."
+)
 
 app = Flask(__name__, static_folder=os.path.join(BASE_DIR, "public"), static_url_path="")
 
 
 # ---------------------------------------------------------------- storage
-def db():
-    conn = sqlite3.connect(DB_PATH)
+@contextlib.contextmanager
+def conn_ctx():
+    conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def init_db():
-    with db() as conn:
+    with conn_ctx() as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS messages (
@@ -72,12 +141,230 @@ def clean_room(value):
     return (str(value or DEFAULT_ROOM)).strip()[:64] or DEFAULT_ROOM
 
 
+def save_message(room, who, text):
+    ts = now_iso()
+    with conn_ctx() as conn:
+        cur = conn.execute(
+            "INSERT INTO messages(room, who, text, ts) VALUES (?, ?, ?, ?)",
+            (room, who, text, ts),
+        )
+        mid = cur.lastrowid
+    return {"id": mid, "who": who, "text": text, "ts": ts}
+
+
+def recent_history(room, limit=CONTEXT_LIMIT):
+    with conn_ctx() as conn:
+        rows = [
+            {"who": r["who"], "text": r["text"]}
+            for r in conn.execute(
+                "SELECT who, text FROM messages WHERE room=? ORDER BY id DESC LIMIT ?",
+                (room, limit),
+            )
+        ]
+    rows.reverse()
+    return rows
+
+
 def members_of(conn, room):
     rows = conn.execute(
         "SELECT DISTINCT who FROM messages WHERE room=? ORDER BY who", (room,)
     ).fetchall()
-    seen = list(dict.fromkeys(BASE_MEMBERS + [r["who"] for r in rows]))
-    return seen
+    return list(dict.fromkeys(BASE_MEMBERS + [r["who"] for r in rows]))
+
+
+# ---------------------------------------------------------------- free AI config
+def provider_config(name):
+    """키/모델 설정. 키가 없으면 None."""
+    p = PROVIDERS.get(name)
+    if not p:
+        return None
+    key = (os.environ.get(p["env"]) or "").strip()
+    if not key:
+        return None
+    model = (os.environ.get(p["model_env"]) or "").strip() or p["default_model"]
+    return {"name": name, "key": key, "model": model, "label": p["label"]}
+
+
+def configured_ais():
+    return [n for n in PROVIDER_ORDER if provider_config(n)]
+
+
+def ai_overview():
+    out = []
+    for name in PROVIDER_ORDER:
+        p = PROVIDERS[name]
+        cfg = provider_config(name)
+        out.append(
+            {
+                "name": name,
+                "label": p["label"],
+                "env": p["env"],
+                "model": cfg["model"] if cfg else p["default_model"],
+                "configured": bool(cfg),
+                "where": p["where"],
+            }
+        )
+    return out
+
+
+def mentioned_ais(text):
+    """본문에서 @멘션된 AI 목록. @다같이/@all 이면 설정된 AI 전부."""
+    low = text.lower()
+    if re.search(r"@(다같이|all)(?![a-z0-9_])", low):
+        return list(PROVIDER_ORDER)
+    found = []
+    for name in PROVIDER_ORDER:
+        for alias in PROVIDERS[name]["aliases"]:
+            if re.search(r"@" + re.escape(alias) + r"(?![a-z0-9_])", low):
+                found.append(name)
+                break
+    return found
+
+
+# ---------------------------------------------------------------- AI 호출
+class ProviderError(Exception):
+    """짧은 한국어 사유를 담는 오류."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def http_json(url, payload, headers=None, timeout=30):
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json", **(headers or {})},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        code = e.code
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", "replace")[:400]
+        except Exception:
+            pass
+        detail = re.sub(r"\s+", " ", detail).strip()[:110]
+        raise ProviderError(f"HTTP {code}" + (f" · {detail}" if detail else ""))
+    except urllib.error.URLError as e:
+        raise ProviderError(f"네트워크 오류({getattr(e, 'reason', 'unknown')})")
+    except TimeoutError:
+        raise ProviderError("응답 시간 초과")
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise ProviderError("응답 형식을 읽지 못했어요")
+
+
+def ask_gemini(cfg, system, prompt):
+    model = cfg["model"]
+    if model.startswith("models/"):
+        model = model[len("models/"):]
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    data = http_json(
+        url,
+        {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 2048},
+        },
+        headers={"x-goog-api-key": cfg["key"]},
+    )
+    candidates = data.get("candidates") or []
+    if not candidates:
+        block = (data.get("promptFeedback") or {}).get("blockReason")
+        raise ProviderError("응답이 비어 있어요" + (f"({block})" if block else ""))
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    text = "".join(str(p.get("text") or "") for p in parts).strip()
+    if not text:
+        finish = candidates[0].get("finishReason")
+        raise ProviderError("응답이 비어 있어요" + (f"({finish})" if finish else ""))
+    return text
+
+
+def ask_openai_compatible(cfg, system, prompt, url):
+    data = http_json(
+        url,
+        {
+            "model": cfg["model"],
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.7,
+            "max_tokens": 900,
+        },
+        headers={"Authorization": f"Bearer {cfg['key']}"},
+    )
+    choices = data.get("choices") or []
+    if not choices:
+        raise ProviderError("응답이 비어 있어요")
+    text = str((choices[0].get("message") or {}).get("content") or "").strip()
+    if not text:
+        raise ProviderError("응답이 비어 있어요")
+    return text
+
+
+def ask_groq(cfg, system, prompt):
+    url = os.environ.get("GROQ_API_URL", "https://api.groq.com/openai/v1/chat/completions")
+    return ask_openai_compatible(cfg, system, prompt, url)
+
+
+def ask_github(cfg, system, prompt):
+    url = os.environ.get(
+        "GITHUB_MODELS_ENDPOINT", "https://models.inference.ai.azure.com/chat/completions"
+    )
+    return ask_openai_compatible(cfg, system, prompt, url)
+
+
+ASKERS = {"제미나이": ask_gemini, "그록": ask_groq, "깃허브": ask_github}
+
+
+def build_prompt(history, who, text, name):
+    lines = [f"{m['who']}: {m['text']}" for m in history]
+    convo = "\n".join(lines) if lines else "(아직 대화가 없어요)"
+    return (
+        "최근 대화:\n"
+        f"{convo}\n\n"
+        f"새 메시지 — {who}: {text}\n\n"
+        f"위 흐름을 이어서 {name}로서 답해 줘."
+    )
+
+
+def clean_reply(name, text):
+    text = (text or "").strip()
+    # 모델이 '제미나이:' 처럼 이름을 앞에 붙이는 경우 제거
+    text = re.sub(r"^\s*\**\s*" + re.escape(name) + r"\s*\**\s*[:：]\s*", "", text)
+    if len(text) > REPLY_MAX:
+        text = text[:REPLY_MAX].rstrip() + " …"
+    return text
+
+
+def reply_in_background(room, who, text, names, history):
+    """백그라운드에서 AI 답장을 받아 방에 저장."""
+    for name in names:
+        cfg = provider_config(name)
+        if not cfg:
+            save_message(room, name, f"아직 {PROVIDERS[name]['env']}가 설정되지 않아 답장할 수 없어요.")
+            continue
+        system = SYSTEM_PROMPT.format(name=name)
+        prompt = build_prompt(history, who, text, name)
+        try:
+            reply = clean_reply(name, ASKERS[name](cfg, system, prompt))
+            if not reply:
+                raise ProviderError("응답이 비어 있어요")
+        except ProviderError as e:
+            reply = f"{name} 응답을 가져오지 못했어요. ({e.reason})"
+        except Exception as e:  # 예상 못 한 오류도 500 대신 방에 남긴다
+            reply = f"{name} 응답을 가져오지 못했어요. ({type(e).__name__})"
+        try:
+            save_message(room, name, reply)
+        except sqlite3.Error:
+            pass
 
 
 # ---------------------------------------------------------------- CORS
@@ -108,7 +395,7 @@ def api_msgs():
     except (TypeError, ValueError):
         since = 0
 
-    with db() as conn:
+    with conn_ctx() as conn:
         rows = [
             dict(r)
             for r in conn.execute(
@@ -119,7 +406,27 @@ def api_msgs():
         ]
         members = members_of(conn, room)
 
-    return jsonify(ok=True, room=room, members=members, msgs=rows, now=now_iso())
+    return jsonify(
+        ok=True,
+        room=room,
+        members=members,
+        msgs=rows,
+        configured_ais=configured_ais(),
+        now=now_iso(),
+    )
+
+
+@app.get("/api/status")
+def api_status():
+    room = clean_room(request.args.get("k"))
+    return jsonify(
+        ok=True,
+        room=room,
+        version="2",
+        ais=ai_overview(),
+        configured_ais=configured_ais(),
+        now=now_iso(),
+    )
 
 
 @app.post("/api/send")
@@ -133,15 +440,33 @@ def api_send():
         return jsonify(ok=False, error="text is required"), 400
     text = text[:MAX_TEXT]
 
-    ts = now_iso()
-    with db() as conn:
-        cur = conn.execute(
-            "INSERT INTO messages(room, who, text, ts) VALUES (?, ?, ?, ?)",
-            (room, who, text, ts),
-        )
-        mid = cur.lastrowid
+    # 사람 메시지에만 반응하고, 대화 맥락은 '이 메시지 직전'까지 쓴다.
+    names = mentioned_ais(text) if who not in BOT_NAMES else []
+    history = recent_history(room) if names else []
 
-    return jsonify(ok=True, msg={"id": mid, "who": who, "text": text, "ts": ts})
+    msg = save_message(room, who, text)
+
+    replies, pending = [], []
+    for name in names:
+        if provider_config(name):
+            pending.append(name)
+        else:
+            replies.append(
+                save_message(
+                    room,
+                    name,
+                    f"아직 {PROVIDERS[name]['env']}가 설정되지 않아 답장할 수 없어요.",
+                )
+            )
+
+    if pending:
+        threading.Thread(
+            target=reply_in_background,
+            args=(room, who, text, pending, history),
+            daemon=True,
+        ).start()
+
+    return jsonify(ok=True, msg=msg, replies=replies, pending=pending, mentioned=names)
 
 
 # ---------------------------------------------------------------- AI view
@@ -197,7 +522,7 @@ Content-Type: application/json
   <div class="sub" style="margin:0">또는 브라우저에서: <code>{base}/ai/{slug}?k={room}&amp;fmt=txt</code> 로 텍스트만 읽기</div>
 </div>
 
-<footer>AI 협업실 v1 · 읽기 전용 화면 · {now}</footer>
+<footer>AI 협업실 v2 · 읽기 전용 화면 · {now}</footer>
 </div></body></html>"""
 
 
@@ -207,7 +532,7 @@ def ai_view(member):
     name = MEMBER_ALIASES.get(slug, member.strip()[:20] or "AI")
     room = clean_room(request.args.get("k"))
 
-    with db() as conn:
+    with conn_ctx() as conn:
         total = conn.execute(
             "SELECT COUNT(*) AS c FROM messages WHERE room=?", (room,)
         ).fetchone()["c"]
@@ -229,7 +554,7 @@ def ai_view(member):
             "",
             "[안내]",
             f"- 너는 이 방의 '{name}' 역할이다. 아래 대화를 읽고 답하라.",
-            f"- 답장: POST /api/send  {{\"k\":\"{room}\",\"who\":\"{name}\",\"text\":\"...\"}}",
+            f"- 답장: POST /api/send  {{\\\"k\\\":\\\"{room}\\\",\\\"who\\\":\\\"{name}\\\",\\\"text\\\":\\\"...\\\"}}",
             f"- 새 글만: GET /api/msgs?k={room}&since={last_id}",
             "",
             "[최근 대화]",
@@ -271,9 +596,16 @@ def ai_view(member):
 
 @app.get("/health")
 def health():
-    return jsonify(ok=True, now=now_iso())
+    return jsonify(
+        ok=True,
+        now=now_iso(),
+        version="2",
+        configured_ais=configured_ais(),
+    )
 
 
 if __name__ == "__main__":
-    print(f"AI 협업실 v1 · http://localhost:{PORT}  (DB: {DB_PATH})")
-    app.run(host="0.0.0.0", port=PORT, debug=False)
+    print(f"AI 협업실 v2 · http://localhost:{PORT}  (DB: {DB_PATH})")
+    ready = configured_ais()
+    print("무료 AI 준비:", ", ".join(ready) if ready else "없음 (README의 키 설정 참고)")
+    app.run(host="0.0.0.0", port=PORT, debug=False, threaded=True)

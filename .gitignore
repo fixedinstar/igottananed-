@@ -2,6 +2,11 @@
 room.db
 *.db
 *.sqlite3
+room.db-wal
+room.db-shm
+*.db-wal
+*.db-shm
+.env
 
 # python
 __pycache__/

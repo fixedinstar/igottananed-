@@ -1,24 +1,67 @@
 /**
- * AI 협업실 v1 — Cloudflare Workers 백엔드
+ * AI 협업실 v2 — Cloudflare Workers 백엔드
  *
  * KV 바인딩: ROOM_KV (wrangler.toml 에서 설정)
  * 정적 파일: ./public (Workers Assets)
+ *
+ * 무료 AI 3종 @멘션 자동 응답 (시크릿으로 키를 넣으면 켜짐)
+ *   wrangler secret put GEMINI_API_KEY        → @제미나이
+ *   wrangler secret put GROQ_API_KEY          → @그록
+ *   wrangler secret put GITHUB_MODELS_TOKEN   → @깃허브
+ *   @다같이 / @all → 설정된 AI 전부
  */
 
-const BASE_MEMBERS = ["연주", "피클", "챗GPT", "클로드", "제미나이"];
+const BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "깃허브"];
+const BOT_NAMES = new Set(["피클", "챗GPT", "클로드", "제미나이", "그록", "깃허브"]);
 const MAX_MSGS = 400;
 const MAX_TEXT = 8000;
+const REPLY_MAX = 2000;
+const CONTEXT_LIMIT = 15;
 
 const ALIASES = {
   pickle: "피클", "피클": "피클",
   chatgpt: "챗GPT", gpt: "챗GPT",
   claude: "클로드", "클로드": "클로드",
   gemini: "제미나이", "제미나이": "제미나이",
+  groq: "그록", grok: "그록", "그록": "그록",
+  github: "깃허브", "깃허브": "깃허브",
   yeonju: "연주", "연주": "연주",
 };
 
+const PROVIDER_ORDER = ["제미나이", "그록", "깃허브"];
+
+const PROVIDERS = {
+  "제미나이": {
+    aliases: ["제미나이", "gemini"],
+    keyEnv: "GEMINI_API_KEY",
+    modelEnv: "GEMINI_MODEL",
+    defaultModel: "gemini-2.5-flash",
+    label: "Google Gemini",
+    where: "https://aistudio.google.com/apikey",
+  },
+  "그록": {
+    aliases: ["그록", "groq"],
+    keyEnv: "GROQ_API_KEY",
+    modelEnv: "GROQ_MODEL",
+    defaultModel: "llama-3.3-70b-versatile",
+    label: "Groq",
+    where: "https://console.groq.com/keys",
+  },
+  "깃허브": {
+    aliases: ["깃허브", "github"],
+    keyEnv: "GITHUB_MODELS_TOKEN",
+    modelEnv: "GITHUB_MODEL",
+    defaultModel: "gpt-4o-mini",
+    label: "GitHub Models",
+    where: "https://github.com/settings/tokens",
+  },
+};
+
+const SYSTEM_PROMPT =
+  "너는 AI 협업실의 {name}이야. 최근 대화를 보고 핵심만 간결하게 답해 줘. 답은 한국어로, 6문장 이내로.";
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -28,8 +71,11 @@ export default {
 
     try {
       if (path === "/api/msgs" && request.method === "GET") return await apiMsgs(url, env);
-      if (path === "/api/send" && request.method === "POST") return await apiSend(request, env);
-      if (path === "/health") return json({ ok: true, now: nowIso() });
+      if (path === "/api/status" && request.method === "GET") return await apiStatus(url, env);
+      if (path === "/api/send" && request.method === "POST") return await apiSend(request, env, ctx);
+      if (path === "/health") {
+        return json({ ok: true, now: nowIso(), version: "2", configured_ais: configuredAis(env) });
+      }
       if (path.startsWith("/ai/") && request.method === "GET") return await aiView(url, env, path.slice(4));
     } catch (err) {
       return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
@@ -95,6 +141,202 @@ async function writeRoom(env, k, room) {
   await env.ROOM_KV.put(`room:${k}`, JSON.stringify(room));
 }
 
+/** 메시지 여러 개를 한 번에 덧붙인다 (쓰기 횟수·경합 최소화). */
+async function appendMessages(env, k, entries) {
+  const room = await readRoom(env, k);
+  const saved = [];
+  entries.forEach((e) => {
+    const msg = {
+      id: (room.seq || 0) + 1,
+      who: String(e.who || "연주").slice(0, 32),
+      text: String(e.text || "").slice(0, MAX_TEXT),
+      ts: nowIso(),
+    };
+    room.seq = msg.id;
+    room.msgs.push(msg);
+    saved.push(msg);
+  });
+  if (room.msgs.length > MAX_MSGS) room.msgs = room.msgs.slice(-MAX_MSGS);
+  await writeRoom(env, k, room);
+  return saved;
+}
+
+/* ------------------------------------------------ 무료 AI 설정 */
+function providerConfig(env, name) {
+  const p = PROVIDERS[name];
+  if (!p) return null;
+  const key = String(env[p.keyEnv] || "").trim();
+  if (!key) return null;
+  const model = String(env[p.modelEnv] || "").trim() || p.defaultModel;
+  return { name: name, key: key, model: model, label: p.label };
+}
+
+function configuredAis(env) {
+  return PROVIDER_ORDER.filter((n) => !!providerConfig(env, n));
+}
+
+function aiOverview(env) {
+  return PROVIDER_ORDER.map((name) => {
+    const p = PROVIDERS[name];
+    const cfg = providerConfig(env, name);
+    return {
+      name: name,
+      label: p.label,
+      env: p.keyEnv,
+      model: cfg ? cfg.model : p.defaultModel,
+      configured: !!cfg,
+      where: p.where,
+    };
+  });
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 본문에서 @멘션된 AI 목록. @다같이/@all 이면 세 AI 전부. */
+function mentionedAis(text) {
+  const low = String(text || "").toLowerCase();
+  if (new RegExp("@(다같이|all)(?![a-z0-9_])", "i").test(low)) {
+    return PROVIDER_ORDER.slice();
+  }
+  const found = [];
+  PROVIDER_ORDER.forEach((name) => {
+    const hit = PROVIDERS[name].aliases.some((a) =>
+      new RegExp("@" + escapeRegExp(a) + "(?![a-z0-9_])", "i").test(low)
+    );
+    if (hit) found.push(name);
+  });
+  return found;
+}
+
+/* ------------------------------------------------ AI 호출 */
+function noteFor(name) {
+  return `아직 ${PROVIDERS[name].keyEnv}가 설정되지 않아 답장할 수 없어요.`;
+}
+
+function buildPrompt(history, who, text, name) {
+  const lines = history.map((m) => `${m.who}: ${m.text}`);
+  const convo = lines.length ? lines.join("\n") : "(아직 대화가 없어요)";
+  return `최근 대화:\n${convo}\n\n새 메시지 — ${who}: ${text}\n\n위 흐름을 이어서 ${name}로서 답해 줘.`;
+}
+
+function cleanReply(name, text) {
+  let out = String(text || "").trim();
+  const prefix = new RegExp("^\\s*\\**\\s*" + escapeRegExp(name) + "\\s*\\**\\s*[:：]\\s*");
+  out = out.replace(prefix, "");
+  if (out.length > REPLY_MAX) out = out.slice(0, REPLY_MAX).replace(/\s+$/, "") + " …";
+  return out;
+}
+
+async function postJson(url, payload, headers) {
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(headers || {}) },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(25000),
+  });
+  const raw = await resp.text();
+  if (!resp.ok) {
+    const detail = raw.replace(/\s+/g, " ").trim().slice(0, 100);
+    throw new Error(`HTTP ${resp.status}${detail ? " · " + detail : ""}`);
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    throw new Error("응답 형식을 읽지 못했어요");
+  }
+}
+
+async function askGemini(cfg, system, prompt) {
+  let model = cfg.model;
+  if (model.indexOf("models/") === 0) model = model.slice("models/".length);
+  const data = await postJson(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+    },
+    { "x-goog-api-key": cfg.key }
+  );
+  const cands = data.candidates || [];
+  if (!cands.length) {
+    const block = (data.promptFeedback || {}).blockReason;
+    throw new Error("응답이 비어 있어요" + (block ? "(" + block + ")" : ""));
+  }
+  const parts = (cands[0].content || {}).parts || [];
+  const text = parts
+    .map((p) => String(p.text || ""))
+    .join("")
+    .trim();
+  if (!text) throw new Error("응답이 비어 있어요" + (cands[0].finishReason ? "(" + cands[0].finishReason + ")" : ""));
+  return text;
+}
+
+async function askOpenAICompatible(cfg, system, prompt, url) {
+  const data = await postJson(
+    url,
+    {
+      model: cfg.model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.7,
+      max_tokens: 900,
+    },
+    { Authorization: `Bearer ${cfg.key}` }
+  );
+  const choices = data.choices || [];
+  if (!choices.length) throw new Error("응답이 비어 있어요");
+  const text = String((choices[0].message || {}).content || "").trim();
+  if (!text) throw new Error("응답이 비어 있어요");
+  return text;
+}
+
+function askProvider(env, name, history, who, text) {
+  const cfg = providerConfig(env, name);
+  if (!cfg) return Promise.resolve({ who: name, text: noteFor(name) });
+  const system = SYSTEM_PROMPT.replace("{name}", name);
+  const prompt = buildPrompt(history, who, text, name);
+
+  let task;
+  if (name === "제미나이") task = askGemini(cfg, system, prompt);
+  else if (name === "그록")
+    task = askOpenAICompatible(cfg, system, prompt, "https://api.groq.com/openai/v1/chat/completions");
+  else
+    task = askOpenAICompatible(
+      cfg,
+      system,
+      prompt,
+      "https://models.inference.ai.azure.com/chat/completions"
+    );
+
+  return task
+    .then((reply) => {
+      const cleaned = cleanReply(name, reply);
+      if (!cleaned) throw new Error("응답이 비어 있어요");
+      return { who: name, text: cleaned };
+    })
+    .catch((err) => ({
+      who: name,
+      text: `${name} 응답을 가져오지 못했어요. (${err && err.message ? err.message : "오류"})`,
+    }));
+}
+
+/** waitUntil 안에서 돌아가는 답장 생성 — 끝나면 한 번에 저장. */
+async function generateReplies(env, k, who, text, names, history) {
+  const results = await Promise.all(
+    names.map((name) => askProvider(env, name, history, who, text))
+  );
+  try {
+    await appendMessages(env, k, results);
+  } catch (e) {
+    /* KV 쓰기 실패는 조용히 무시 — 다음 폴링에 영향 없음 */
+  }
+}
+
 /* ------------------------------------------------ API */
 async function apiMsgs(url, env) {
   const k = cleanRoom(url.searchParams.get("k"));
@@ -104,10 +346,29 @@ async function apiMsgs(url, env) {
   const msgs = room.msgs.filter((m) => m.id > since);
   const members = [...new Set([...BASE_MEMBERS, ...room.msgs.map((m) => m.who)])];
 
-  return json({ ok: true, room: k, members, msgs, now: nowIso() });
+  return json({
+    ok: true,
+    room: k,
+    members: members,
+    msgs: msgs,
+    configured_ais: configuredAis(env),
+    now: nowIso(),
+  });
 }
 
-async function apiSend(request, env) {
+async function apiStatus(url, env) {
+  const k = cleanRoom(url.searchParams.get("k"));
+  return json({
+    ok: true,
+    room: k,
+    version: "2",
+    ais: aiOverview(env),
+    configured_ais: configuredAis(env),
+    now: nowIso(),
+  });
+}
+
+async function apiSend(request, env, ctx) {
   const ct = request.headers.get("content-type") || "";
   let data = {};
   if (ct.includes("application/json")) {
@@ -119,23 +380,34 @@ async function apiSend(request, env) {
 
   const k = cleanRoom(data.k);
   const who = String(data.who || "연주").trim().slice(0, 32) || "연주";
-  const text = String(data.text || "").trim();
+  const text = String(data.text || "").trim().slice(0, MAX_TEXT);
 
   if (!text) return json({ ok: false, error: "text is required" }, 400);
 
+  // 사람 메시지에만 반응하고, 맥락은 '이 메시지 직전'까지 쓴다.
+  const names = BOT_NAMES.has(who) ? [] : mentionedAis(text);
   const room = await readRoom(env, k);
-  const msg = {
-    id: (room.seq || 0) + 1,
-    who,
-    text: text.slice(0, MAX_TEXT),
-    ts: nowIso(),
-  };
-  room.seq = msg.id;
-  room.msgs.push(msg);
-  if (room.msgs.length > MAX_MSGS) room.msgs = room.msgs.slice(-MAX_MSGS);
-  await writeRoom(env, k, room);
+  const history = names.length ? room.msgs.slice(-CONTEXT_LIMIT).map((m) => ({ who: m.who, text: m.text })) : [];
 
-  return json({ ok: true, msg });
+  const pending = names.filter((n) => !!providerConfig(env, n));
+  const notices = names.filter((n) => !providerConfig(env, n)).map((n) => ({ who: n, text: noteFor(n) }));
+
+  const saved = await appendMessages(env, k, [{ who: who, text: text }].concat(notices));
+  const userMsg = saved[0];
+  const savedNotices = saved.slice(1);
+
+  if (pending.length) {
+    // 사용자의 전송은 즉시 끝내고, 답장은 화면의 3초 폴링이 가져간다.
+    ctx.waitUntil(generateReplies(env, k, who, text, pending, history));
+  }
+
+  return json({
+    ok: true,
+    msg: userMsg,
+    replies: savedNotices,
+    pending: pending,
+    mentioned: names,
+  });
 }
 
 /* ------------------------------------------------ AI view */
@@ -216,7 +488,7 @@ Content-Type: application/json
 {"k": "${esc(k)}", "who": "${esc(name)}", "text": "여기에 답장"}</pre>
 <div class="sub" style="margin:0">텍스트만: <code>${esc(base)}/ai/${esc(slug)}?k=${esc(k)}&amp;fmt=txt</code></div>
 </div>
-<footer>AI 협업실 v1 · 읽기 전용 화면 · ${esc(now)}</footer>
+<footer>AI 협업실 v2 · 읽기 전용 화면 · ${esc(now)}</footer>
 </div></body></html>`;
 
   return new Response(page, {

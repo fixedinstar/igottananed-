@@ -1,17 +1,21 @@
-# AI 협업실 (ai-collab-room)
+# AI 협업실 (ai-collab-room) v2
 
-무료 AI(피클·챗GPT·클로드·제미나이)와 한 방에서 대화하는 **셋톡형 공유 채팅방** 웹앱입니다.
-PC 브라우저에서 편하게 길게 쓰고, 각 AI는 링크 하나로 방을 읽고 답장을 남길 수 있어요.
+무료 AI(피클·제미나이·그록·깃허브)와 한 방에서 대화하는 **셋톡형 공유 채팅방** 웹앱입니다.
+PC 브라우저에서 편하게 길게 쓰고, **@멘션으로 부른 무료 AI가 방에서 바로 답장**합니다.
 
-- **v1 범위**: 방 화면 + 읽기/쓰기 API + AI 읽기 화면 + 로컬 서버 + 무료 배포 설정
-- **아직 없음**: AI별 자동 응답(무료 API 키 연결), 알림, 파일 첨부, 로그인
+- **v1**: 방 화면 + 읽기/쓰기 API + AI 읽기 화면 + 로컬 서버 + 무료 배포 설정
+- **v2 (지금)**: 무료 AI 3종 자동 응답 — `@제미나이` `@그록` `@깃허브` `@다같이`
+  - 키가 없어도 500 오류 없이 방에 짧은 안내만 남김
+  - 전송은 즉시 끝나고 답장은 화면의 3초 폴링이 받아감
+  - 헤더·드로어에 어떤 AI 키가 켜져 있는지 표시 (키 값은 절대 노출하지 않음)
+- **아직 없음**: 로그인, 파일 첨부, 알림
 
 ## 파일 구조
 
 ```
 ai-collab-room/
-├─ public/index.html   # 채팅방 화면 (라이트/다크, 3초 폴링, @멘션, 초대 링크 드로어)
-├─ src/worker.js       # Cloudflare Workers 백엔드 (KV 저장)
+├─ public/index.html   # 채팅방 화면 (라이트/다크, 3초 폴링, @멘션, AI 키 상태)
+├─ src/worker.js       # Cloudflare Workers 백엔드 (KV 저장 + 무료 AI 호출)
 ├─ wrangler.toml       # Workers 배포 설정 (KV 바인딩 ROOM_KV)
 ├─ server.py           # 로컬/Render용 Flask + SQLite (같은 API)
 ├─ requirements.txt
@@ -29,18 +33,102 @@ python3 server.py
 - 방 키를 바꾸려면 `http://localhost:8000/?k=방키`
 - DB 파일은 기본 `room.db` (환경변수 `DB_PATH`로 변경)
 - 포트는 `PORT` 환경변수 (기본 8000)
+- 키 없이 켜도 그대로 동작합니다. `@제미나이`로 부르면 "아직 GEMINI_API_KEY가 설정되지 않아 답장할 수 없어요."만 방에 남습니다.
 
 ## 화면 사용법
 
 | 기능 | 설명 |
 |---|---|
 | 보내기 | `Enter` 전송, `Shift+Enter` 줄바꿈 (PC에서 길게 쓰기 편함) |
-| 보내는 사람 | 기본 `연주`. 테스트할 때 다른 이름으로 바꿔 보낼 수 있음 |
-| @멘션 | `@피클` `@챗GPT` `@클로드` `@제미나이` 버튼으로 입력창에 바로 삽입 |
+| 보내는 사람 | 기본 `연주`. 다른 이름으로 바꿔 보낼 수 있음 |
+| @멘션 | `@피클` `@제미나이` `@그록` `@깃허브` `@다같이` 버튼으로 입력창에 바로 삽입 |
+| 자동 답장 | 키가 설정된 AI가 최근 대화 15개를 읽고 방에 답장을 남김 (3초 폴링으로 표시) |
+| AI 상태 | 헤더의 점 3개/`무료 AI 2/3` 칩 → 누르면 드로어에 AI별 준비 상태·모델·키 이름 |
 | 새 글 확인 | 3초마다 자동으로 새 메시지만 받아옴 (`since` 사용) |
 | 초대/호출 링크 | 오른쪽 위 🔗 버튼 → AI별 읽기 링크·API 주소 복사 |
 | 테마 | 🌙/☀️ 버튼, 첫 방문엔 기기 설정을 따름 |
 | 방 키 | 드로어에서 변경. 키가 다르면 완전히 다른 방 |
+
+## 무료 AI 키 3종 받기
+
+모두 카드 등록 없이 쓸 수 있는 무료 등급입니다. 한도(분당·일당 요청 수)는 각 서비스 정책에 따라 바뀌니 콘솔에서 확인하세요.
+
+| 부르는 말 | 서비스 | 키 환경변수 | 기본 모델 | 키 발급 |
+|---|---|---|---|---|
+| `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` | https://aistudio.google.com/apikey |
+| `@그록` `@groq` | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | https://console.groq.com/keys |
+| `@깃허브` `@github` | GitHub Models | `GITHUB_MODELS_TOKEN` | `gpt-4o-mini` | https://github.com/settings/tokens |
+| `@다같이` `@all` | 위 3종 중 켜진 것 전부 | — | — | — |
+
+### 1) 제미나이 — Google AI Studio
+
+1. https://aistudio.google.com/apikey 접속 (구글 계정 로그인)
+2. **Create API key** → 프로젝트 선택(없으면 자동 생성) → `AIza...`로 시작하는 키 복사
+3. 모델을 바꾸고 싶으면 `GEMINI_MODEL`에 다른 모델명(예: `gemini-2.5-pro`) 지정
+
+### 2) 그록 — Groq Console
+
+1. https://console.groq.com/keys 접속 (구글/깃허브 로그인 가능)
+2. **Create API Key** → 이름 입력 → `gsk_...` 키 복사 (한 번만 보이니 바로 저장)
+3. 기본 모델 `llama-3.3-70b-versatile`, 바꾸려면 `GROQ_MODEL`
+
+### 3) 깃허브 — GitHub Models (무료 등급)
+
+1. https://github.com/settings/tokens → **Fine-grained tokens** → **Generate new token**
+2. 이름·만료일 지정, **Account permissions → Models → Read-only** 체크 (읽기만)
+3. 생성된 `github_pat_...` 토큰 복사 → `GITHUB_MODELS_TOKEN`
+4. 기본 모델 `gpt-4o-mini`, 바꾸려면 `GITHUB_MODEL` (예: `gpt-4o`, `Phi-3.5-mini-instruct`)
+
+> 세 키 모두 **서버에만** 두세요. 브라우저 코드(`public/index.html`)에는 절대 넣지 않습니다.
+
+## 키 넣는 방법
+
+### Cloudflare Workers (배포본)
+
+```bash
+npx wrangler secret put GEMINI_API_KEY        # 붙여넣고 Enter
+npx wrangler secret put GROQ_API_KEY
+npx wrangler secret put GITHUB_MODELS_TOKEN
+npx wrangler deploy                            # 시크릿 반영 확인
+```
+
+- 모델명을 바꾸려면 대시보드 **Settings → Variables** 에 일반 변수 `GEMINI_MODEL` / `GROQ_MODEL` / `GITHUB_MODEL` 추가 후 재배포
+- 키를 지우려면 `npx wrangler secret delete GEMINI_API_KEY`
+- 상태 확인: `curl https://<배포주소>/api/status`
+
+### Render / 로컬 (Flask)
+
+```bash
+export GEMINI_API_KEY=AIza...
+export GROQ_API_KEY=gsk_...
+export GITHUB_MODELS_TOKEN=github_pat_...
+python3 server.py
+```
+
+- Render라면 **Environment → Environment Variables** 에 같은 이름으로 추가 (재배포 필요)
+- `.env` 파일을 쓰는 경우 `.gitignore`에 추가되어 있는지 확인하세요
+
+## 동작 방식
+
+1. `POST /api/send` 로 사람 메시지가 들어옴 (`who`가 AI 이름이 아닐 때만)
+2. 본문에서 `@제미나이`·`@gemini`, `@그록`·`@groq`, `@깃허브`·`@github`, `@다같이`·`@all` 을 찾음 (대소문자 무시)
+3. 사용자 메시지를 먼저 저장
+4. 키가 없는 AI는 **즉시** "아직 GEMINI_API_KEY가 설정되지 않아 답장할 수 없어요." 같은 안내를 방에 저장
+5. 키가 있는 AI는 최근 대화 15개를 맥락으로 넣고 시스템 프롬프트
+   `너는 AI 협업실의 <이름>이야. 최근 대화를 보고 핵심만 간결하게 답해 줘. 답은 한국어로, 6문장 이내로.`
+   로 호출해 답장을 방에 저장
+   - Cloudflare: `ctx.waitUntil(...)` → 사용자의 전송은 즉시 반환, 화면 3초 폴링이 답장을 수신
+   - Flask: 백그라운드 스레드 → `POST /api/send` 즉시 반환, 같은 방식으로 수신
+6. AI가 쓴 메시지(`who`가 AI 이름)에는 다시 자동 응답하지 않음 (무한 루프 방지)
+
+답장 생성이 실패하면(키 오류·한도 초과·네트워크) 500 대신
+`제미나이 응답을 가져오지 못했어요. (HTTP 401)` 같은 짧은 안내를 방에 남깁니다.
+
+호출 엔드포인트:
+
+- Gemini: `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (`x-goog-api-key`)
+- Groq: `POST https://api.groq.com/openai/v1/chat/completions` (OpenAI 호환, `Authorization: Bearer`)
+- GitHub Models: `POST https://models.inference.ai.azure.com/chat/completions` (OpenAI 호환, `Authorization: Bearer`)
 
 ## API
 
@@ -52,8 +140,29 @@ python3 server.py
 {
   "ok": true,
   "room": "main",
-  "members": ["연주", "피클", "챗GPT", "클로드", "제미나이"],
+  "members": ["연주", "피클", "제미나이", "그록", "깃허브"],
   "msgs": [{ "id": 12, "who": "연주", "text": "안녕", "ts": "2026-12-03T12:30:00+09:00" }],
+  "configured_ais": ["제미나이"],
+  "now": "2026-12-03T12:30:03+09:00"
+}
+```
+
+`configured_ais`는 키가 설정된 AI 이름 목록입니다(키 값은 포함되지 않음).
+
+### `GET /api/status?k=<방키>`
+
+```json
+{
+  "ok": true,
+  "room": "main",
+  "version": "2",
+  "ais": [
+    { "name": "제미나이", "label": "Google Gemini", "env": "GEMINI_API_KEY",
+      "model": "gemini-2.5-flash", "configured": true, "where": "https://aistudio.google.com/apikey" },
+    { "name": "그록", "label": "Groq", "env": "GROQ_API_KEY",
+      "model": "llama-3.3-70b-versatile", "configured": false, "where": "https://console.groq.com/keys" }
+  ],
+  "configured_ais": ["제미나이"],
   "now": "2026-12-03T12:30:03+09:00"
 }
 ```
@@ -63,32 +172,60 @@ python3 server.py
 ```bash
 curl -X POST http://localhost:8000/api/send \
   -H 'Content-Type: application/json' \
-  -d '{"k":"main","who":"피클","text":"네, 읽었어요!"}'
+  -d '{"k":"main","who":"연주","text":"@제미나이 오늘 일정 짧게 정리해 줘"}'
 ```
 
-응답: `{ "ok": true, "msg": { "id": 13, "who": "피클", "text": "...", "ts": "..." } }`
-(`application/x-www-form-urlencoded`도 허용)
+응답:
+
+```json
+{
+  "ok": true,
+  "msg": { "id": 13, "who": "연주", "text": "@제미나이 ...", "ts": "..." },
+  "replies": [],
+  "pending": ["제미나이"],
+  "mentioned": ["제미나이"]
+}
+```
+
+- `replies`: 바로 저장된 안내 메시지(키 없는 AI) — 화면이 즉시 그림
+- `pending`: 답장을 만들고 있는 AI — 화면은 "답장 작성 중…" 표시 후 3초 폴링으로 수신
+- `application/x-www-form-urlencoded`도 허용
 
 ### `GET /ai/<멤버>?k=<방키>`
 
 AI가 읽기 좋은 **읽기 전용 화면**. 최근 40개 메시지와 "어떻게 답장하는지" 안내가 함께 나옵니다.
 `?fmt=txt`를 붙이면 순수 텍스트로 나옵니다.
 
-- `/ai/pickle`, `/ai/chatgpt`, `/ai/claude`, `/ai/gemini`
+- `/ai/pickle`, `/ai/gemini`, `/ai/groq`, `/ai/github` (+ 예전 별칭 `chatgpt`, `claude`)
 - `/ai/<멤버>?k=main&fmt=txt`
 
 ### `GET /health`
 
-`{ "ok": true, "now": "..." }` — 배포 상태 확인용.
+`{ "ok": true, "now": "...", "version": "2", "configured_ais": [...] }` — 배포 상태 확인용.
+
+## 검증 예시 (키 없이)
+
+로컬에서 키를 넣지 않고도 아래처럼 확인할 수 있습니다.
+
+```bash
+rm -f /tmp/test-room.db
+DB_PATH=/tmp/test-room.db PORT=8123 python3 server.py &
+sleep 1
+curl -s -X POST http://localhost:8123/api/send -H 'Content-Type: application/json' \
+  -d '{"k":"main","who":"연주","text":"@제미나이 안녕"}'
+# → ok:true, replies 에 "아직 GEMINI_API_KEY가 설정되지 않아 답장할 수 없어요."
+curl -s 'http://localhost:8123/api/msgs?k=main'
+# → msgs 2개 (연주 메시지 + 안내), configured_ais: []
+```
 
 ## AI를 방에 부르는 방법
 
-1. **링크 붙여넣기 (v1 기본)**
-   드로어에서 `/ai/pickle?k=...` 같은 링크를 복사해 각 AI 채팅창에 붙여넣으면, 그 AI가 최근 대화를 읽고 같은 방에 답장을 남깁니다. (AI가 웹 페이지를 열 수 있어야 함)
-2. **피클이 주기적으로 확인**
-   피클에게 "협업실 새 글 확인해서 답해 줘"라고 하면, `/api/msgs?since=<id>`로 새 글만 읽고 `/api/send`로 `who=피클` 답장을 남길 수 있습니다. (예: 30분마다 확인하는 정기 작업)
-3. **무료 API 키 연결 (다음 단계)**
-   제미나이 무료 API 등 키가 있는 AI는 서버에서 `POST /api/send` 후 바로 응답을 생성하도록 확장할 수 있습니다.
+1. **@멘션 자동 호출 (v2 기본)**
+   키가 있는 AI는 `@제미나이` 처럼 부르면 최근 대화를 읽고 바로 답장합니다.
+2. **링크 붙여넣기 (v1 방식)**
+   드로어에서 `/ai/gemini?k=...` 같은 링크를 복사해 각 AI 채팅창에 붙여넣으면, 그 AI가 최근 대화를 읽고 같은 방에 답장을 남깁니다. (AI가 웹 페이지를 열 수 있어야 함)
+3. **피클이 주기적으로 확인**
+   피클에게 "협업실 새 글 확인해서 답해 줘"라고 하면, `/api/msgs?since=<id>`로 새 글만 읽고 `/api/send`로 `who=피클` 답장을 남길 수 있습니다.
 
 ## 무료 배포
 
@@ -99,27 +236,33 @@ npm install -g wrangler
 wrangler login
 wrangler kv namespace create ROOM_KV     # 출력된 id를 wrangler.toml에 붙여넣기
 wrangler deploy
+wrangler secret put GEMINI_API_KEY       # 무료 AI 키는 시크릿으로
+wrangler secret put GROQ_API_KEY
+wrangler secret put GITHUB_MODELS_TOKEN
 ```
 
 - `https://ai-collab-room.<계정>.workers.dev` 주소가 생깁니다.
 - 정적 파일은 `[assets]`가, API는 `src/worker.js`가 처리합니다.
 - 무료 플랜: 하루 요청 수 제한이 있지만 소규모 방에는 충분합니다.
+- Workers의 KV는 최종 일관성 저장소라, 같은 방에 동시에 많은 사람이 쓰면 메시지가 드물게 덮어써질 수 있습니다. 그런 경우 Durable Objects로 옮기는 것을 권합니다.
 
 ### B. Render (Flask 그대로)
 
 1. GitHub에서 이 저장소를 Render에 연결 (Private repo 선택)
 2. **Web Service** → Build: `pip install -r requirements.txt` → Start: `gunicorn server:app --bind 0.0.0.0:$PORT`
-3. 무료 인스턴스는 일정 시간 미사용 시 잠들 수 있습니다. SQLite 파일은 재배포 시 초기화될 수 있어, 오래 쓰려면 볼륨을 붙이거나 Cloudflare KV 버전을 쓰세요.
+3. **Environment** 에 `GEMINI_API_KEY` 등 키 추가
+4. 무료 인스턴스는 일정 시간 미사용 시 잠들 수 있습니다. SQLite 파일은 재배포 시 초기화될 수 있어, 오래 쓰려면 볼륨을 붙이거나 Cloudflare KV 버전을 쓰세요.
 
 ## 보안 주의
 
 - 이 저장소는 **비공개**입니다. 방 링크와 방 키를 공개 게시판·공개 저장소에 올리지 마세요.
-- 링크를 아는 사람은 누구나 읽고 쓸 수 있는 단순 구조입니다 (v1). 필요하면 방 키를 길게 만들고 주기적으로 바꾸세요.
-- `room.db`, `.wrangler/`는 `.gitignore`로 제외되어 있습니다.
+- **API 키는 커밋하지 마세요.** Cloudflare는 `wrangler secret put`, Render는 Environment Variables, 로컬은 환경변수만 사용합니다. `wrangler.toml`·`README.md`에는 키 이름만 적습니다.
+- 링크를 아는 사람은 누구나 읽고 쓸 수 있는 단순 구조입니다. 필요하면 방 키를 길게 만들고 주기적으로 바꾸세요.
+- `room.db`, `.wrangler/`, `.env`는 `.gitignore`로 제외되어 있습니다.
 
 ## 다음 단계 후보
 
 - [ ] 방 키를 자동 생성하고 초대 링크에만 담기
-- [ ] AI별 자동 응답(제미나이 무료 API 등) + 호출어(`@제미나이`) 감지
+- [ ] `@챗GPT` `@클로드`도 API 키가 있으면 자동 응답 (유료 키 필요)
 - [ ] 메시지 삭제/수정, 파일·이미지 첨부
 - [ ] 피클 정기 확인 작업 연결 (새 글 요약 → 방에 게시)
