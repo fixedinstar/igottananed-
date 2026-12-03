@@ -152,15 +152,17 @@
   }
   .box textarea::placeholder{color:var(--faint)}
   .box-foot{display:flex; align-items:center; gap:8px; padding-top:6px}
-  .sender{display:flex; align-items:center; gap:6px; font-size:12px; color:var(--faint)}
+  .sender{display:flex; align-items:center; gap:6px; font-size:12px; color:var(--faint); min-width:0}
   .sender select{
     border:1px solid var(--line); background:var(--surface-2); border-radius:8px;
     padding:4px 8px; font-size:12px; color:var(--text); outline:0;
   }
-  .hint{font-size:11px; color:var(--faint); margin-left:auto; display:flex; align-items:center; gap:8px}
+  .foot-actions{display:flex; align-items:center; gap:8px; margin-left:auto; flex:0 0 auto}
+  .hint{font-size:11px; color:var(--faint); display:flex; align-items:center; gap:8px}
+  .hint:empty{display:none}
   .send{
     height:34px; padding:0 16px; border-radius:10px; background:var(--accent); color:#fff;
-    font-size:13px; font-weight:700;
+    font-size:13px; font-weight:700; flex:0 0 auto; white-space:nowrap;
   }
   .send:disabled{opacity:.45; cursor:default}
   .send:not(:disabled):hover{filter:brightness(1.06)}
@@ -249,6 +251,7 @@
     .log{padding:16px 12px 6px}
     .composer-wrap{padding:6px 12px 12px}
     .msg .body{max-width:84%}
+    /* 전송 버튼은 모바일에서도 항상 보이게 두고, 글자 수 표시만 숨긴다 */
     .hint{display:none}
     .top{padding:0 10px}
     .aichip{max-width:42px; padding:0 8px; justify-content:center}
@@ -259,6 +262,9 @@
     .invite-btn{padding:0 11px; font-size:12px}
     .invite-btn .lbl{display:none}
     .top .title b{font-size:14px}
+    .sender .sender-lbl{display:none}
+    .box-foot{gap:6px}
+    .send{padding:0 14px}
   }
 </style>
 </head>
@@ -311,14 +317,14 @@
         <div class="box">
           <textarea id="input" rows="1" placeholder="메시지를 입력하세요. @제미나이 @그록 @깃허브 @다같이 로 AI를 부를 수 있어요"></textarea>
           <div class="box-foot">
-            <div class="sender">보내는 사람
+            <div class="sender"><span class="sender-lbl">보내는 사람</span>
               <select id="sender">
                 <option>연주</option><option>피클</option><option>제미나이</option>
                 <option>그록</option><option>깃허브</option>
               </select>
             </div>
-            <div class="hint">
-              <span id="charCount"></span>
+            <div class="foot-actions">
+              <span class="hint" id="charCount"></span>
               <button class="send" id="sendBtn" disabled>전송</button>
             </div>
           </div>
