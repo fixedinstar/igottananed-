@@ -1,0 +1,17 @@
+# local data
+room.db
+*.db
+*.sqlite3
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# cloudflare
+.wrangler/
+node_modules/
+
+# os
+.DS_Store

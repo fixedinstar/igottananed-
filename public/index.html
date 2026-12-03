@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f5f2">
+<title>AI 협업실</title>
+<style>
+  :root{
+    --bg:#f4f2ee; --surface:#ffffff; --surface-2:#faf9f6; --line:#e6e2da;
+    --text:#2b2926; --sub:#7d776d; --faint:#a9a49a;
+    --accent:#d9557b; --accent-soft:#fbe9ef; --shadow:0 1px 2px rgba(43,41,38,.05),0 8px 24px rgba(43,41,38,.06);
+    --c-yeonju:#d9557b; --c-pickle:#3f9d6b; --c-gpt:#0f9f7c; --c-claude:#cf6a45; --c-gemini:#5f74e8; --c-etc:#8a8a8a;
+    --radius:16px;
+  }
+  html[data-theme="dark"]{
+    --bg:#151618; --surface:#1f2125; --surface-2:#24262b; --line:#2d3036;
+    --text:#eceae6; --sub:#9b9fa7; --faint:#6d727b;
+    --accent:#ef7d9d; --accent-soft:#3a2530; --shadow:0 1px 2px rgba(0,0,0,.4),0 12px 32px rgba(0,0,0,.35);
+    --c-yeonju:#ef7d9d; --c-pickle:#5cbc88; --c-gpt:#2fc39d; --c-claude:#e58a63; --c-gemini:#8898ff; --c-etc:#9a9a9a;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
+    font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased;
+  }
+  button,input,textarea,select{font:inherit;color:inherit}
+  button{cursor:pointer;border:0;background:none}
+  .app{display:flex; height:100dvh; overflow:hidden}
+
+  /* ---------- sidebar ---------- */
+  .side{
+    width:252px; flex:0 0 252px; background:var(--surface-2); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; padding:22px 16px;
+  }
+  .brand{display:flex; align-items:center; gap:10px; padding:2px 6px 18px}
+  .brand .logo{
+    width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:17px;
+    background:linear-gradient(135deg,#f4b6c9,#c98ee6 55%,#8fb8f5); color:#fff;
+  }
+  .brand b{font-size:16px; letter-spacing:-.2px; display:block}
+  .brand span{font-size:11.5px; color:var(--faint)}
+  .side-label{font-size:11px; letter-spacing:.08em; color:var(--faint); padding:12px 8px 8px; text-transform:uppercase}
+  .members{display:flex; flex-direction:column; gap:2px}
+  .member{display:flex; align-items:center; gap:9px; padding:8px 8px; border-radius:10px; font-size:14px}
+  .member:hover{background:var(--surface)}
+  .member .dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px}
+  .member .nm{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .member .tag{font-size:10.5px; color:var(--faint)}
+  .side-foot{margin-top:auto; padding:14px 8px 4px; font-size:11.5px; color:var(--faint); line-height:1.6}
+  .roomchip{
+    display:flex; align-items:center; gap:6px; background:var(--surface); border:1px solid var(--line);
+    border-radius:10px; padding:8px 10px; margin:2px 4px 0; font-size:12px; color:var(--sub)
+  }
+  .roomchip b{color:var(--text); font-weight:600}
+  .roomchip button{margin-left:auto; color:var(--accent); font-size:11.5px; font-weight:600}
+
+  /* ---------- room ---------- */
+  .room{flex:1; display:flex; flex-direction:column; min-width:0; background:var(--bg)}
+  .top{
+    height:60px; flex:0 0 60px; display:flex; align-items:center; gap:10px; padding:0 18px;
+    background:color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter:blur(12px); border-bottom:1px solid var(--line);
+  }
+  .top .title{display:flex; flex-direction:column; min-width:0}
+  .top .title b{font-size:15px; letter-spacing:-.2px}
+  .top .title span{font-size:11.5px; color:var(--faint); display:flex; align-items:center; gap:5px}
+  .status-dot{width:6px;height:6px;border-radius:50%;background:#4cc07a; display:inline-block}
+  .status-dot.off{background:#d05555}
+  .top .spacer{flex:1}
+  .iconbtn{
+    width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:16px;
+    color:var(--sub); transition:background .15s,color .15s;
+  }
+  .iconbtn:hover{background:var(--surface); color:var(--text)}
+  .invite-btn{
+    height:36px; padding:0 14px; border-radius:10px; background:var(--text); color:var(--bg);
+    font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px;
+  }
+  .invite-btn:hover{opacity:.88}
+  .menu-btn{display:none; font-size:18px}
+
+  .log{flex:1; overflow-y:auto; padding:22px 22px 10px; scroll-behavior:smooth}
+  .log-inner{max-width:820px; margin:0 auto; display:flex; flex-direction:column; gap:2px}
+  .empty{text-align:center; margin:auto; padding:60px 20px; color:var(--faint)}
+  .empty .big{font-size:34px; margin-bottom:10px}
+  .empty b{display:block; color:var(--sub); font-size:14.5px; margin-bottom:4px}
+  .empty span{font-size:12.5px}
+
+  .day{text-align:center; font-size:11.5px; color:var(--faint); margin:14px 0 12px}
+  .day span{background:var(--surface); border:1px solid var(--line); padding:3px 12px; border-radius:999px}
+
+  .msg{display:flex; gap:10px; padding:3px 0; align-items:flex-start}
+  .msg.grp{padding-top:12px}
+  .msg.mine{flex-direction:row-reverse}
+  .avatar{
+    width:34px;height:34px;border-radius:11px;flex:0 0 34px; display:grid;place-items:center;
+    color:#fff; font-size:13px; font-weight:700; letter-spacing:-.3px; user-select:none;
+  }
+  .msg:not(.grp) .avatar{visibility:hidden}
+  .msg .body{max-width:min(640px, 78%); min-width:0}
+  .msg.mine .body{display:flex; flex-direction:column; align-items:flex-end}
+  .meta{display:flex; align-items:baseline; gap:7px; margin:0 2px 4px}
+  .msg.mine .meta{flex-direction:row-reverse}
+  .meta .who{font-size:12.5px; font-weight:700}
+  .meta .time{font-size:10.5px; color:var(--faint)}
+  .bubble{
+    background:var(--surface); border:1px solid var(--line); border-radius:4px 14px 14px 14px;
+    padding:9px 13px; box-shadow:var(--shadow); white-space:pre-wrap; word-break:break-word;
+    font-size:14.5px; line-height:1.58;
+  }
+  .msg.mine .bubble{
+    background:var(--accent-soft); border-color:transparent; color:var(--text);
+    border-radius:14px 4px 14px 14px;
+  }
+  .msg.mention .bubble{border-color:color-mix(in srgb, var(--accent) 45%, var(--line))}
+  .msg .bubble a{color:var(--accent)}
+
+  /* ---------- composer ---------- */
+  .composer-wrap{padding:8px 22px 18px; background:linear-gradient(to top, var(--bg) 72%, transparent)}
+  .composer{max-width:820px; margin:0 auto}
+  .mentions{display:flex; gap:6px; flex-wrap:wrap; padding:0 2px 8px}
+  .chip{
+    font-size:12px; padding:4px 10px; border-radius:999px; background:var(--surface);
+    border:1px solid var(--line); color:var(--sub); transition:.15s;
+  }
+  .chip:hover{border-color:var(--accent); color:var(--accent)}
+  .box{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
+    box-shadow:var(--shadow); padding:10px 12px 8px; transition:border-color .15s;
+  }
+  .box:focus-within{border-color:color-mix(in srgb, var(--accent) 55%, var(--line))}
+  .box textarea{
+    width:100%; border:0; outline:0; resize:none; background:transparent;
+    min-height:44px; max-height:180px; font-size:14.5px; line-height:1.6; padding:4px 2px;
+  }
+  .box textarea::placeholder{color:var(--faint)}
+  .box-foot{display:flex; align-items:center; gap:8px; padding-top:6px}
+  .sender{display:flex; align-items:center; gap:6px; font-size:12px; color:var(--faint)}
+  .sender select{
+    border:1px solid var(--line); background:var(--surface-2); border-radius:8px;
+    padding:4px 8px; font-size:12px; color:var(--text); outline:0;
+  }
+  .hint{font-size:11px; color:var(--faint); margin-left:auto; display:flex; align-items:center; gap:8px}
+  .send{
+    height:34px; padding:0 16px; border-radius:10px; background:var(--accent); color:#fff;
+    font-size:13px; font-weight:700;
+  }
+  .send:disabled{opacity:.45; cursor:default}
+  .send:not(:disabled):hover{filter:brightness(1.06)}
+
+  /* ---------- drawer ---------- */
+  .scrim{
+    position:fixed; inset:0; background:rgba(20,18,16,.38); opacity:0; pointer-events:none;
+    transition:opacity .2s; z-index:40;
+  }
+  .scrim.on{opacity:1; pointer-events:auto}
+  .drawer{
+    position:fixed; top:0; right:0; height:100dvh; width:min(420px, 100%); background:var(--surface);
+    border-left:1px solid var(--line); z-index:50; transform:translateX(102%);
+    transition:transform .24s cubic-bezier(.3,.8,.3,1); display:flex; flex-direction:column;
+  }
+  .drawer.on{transform:translateX(0)}
+  .drawer-head{display:flex; align-items:center; padding:20px 20px 12px; gap:8px}
+  .drawer-head b{font-size:16px}
+  .drawer-head .x{margin-left:auto; font-size:18px; color:var(--sub); width:32px;height:32px;border-radius:8px}
+  .drawer-head .x:hover{background:var(--surface-2)}
+  .drawer-body{overflow-y:auto; padding:0 20px 28px; display:flex; flex-direction:column; gap:18px}
+  .drawer p{margin:0; font-size:12.5px; color:var(--sub); line-height:1.65}
+  .field label{display:block; font-size:11px; letter-spacing:.06em; color:var(--faint); margin-bottom:6px; text-transform:uppercase}
+  .row{display:flex; gap:6px}
+  .row input{
+    flex:1; min-width:0; border:1px solid var(--line); background:var(--surface-2); border-radius:9px;
+    padding:8px 10px; font-size:12.5px; outline:0;
+  }
+  .row button{
+    padding:0 12px; border-radius:9px; background:var(--text); color:var(--bg); font-size:12px; font-weight:600;
+  }
+  .links{display:flex; flex-direction:column; gap:6px}
+  .link{
+    display:flex; align-items:center; gap:8px; background:var(--surface-2); border:1px solid var(--line);
+    border-radius:10px; padding:9px 10px; font-size:12.5px; text-decoration:none; color:var(--text);
+  }
+  .link .dot{width:7px;height:7px;border-radius:50%; flex:0 0 7px}
+  .link .u{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--sub); font-family:ui-monospace,Menlo,monospace; font-size:11.5px}
+  .link .cp{font-size:11px; color:var(--accent); font-weight:600}
+  .code{
+    position:relative; background:var(--surface-2); border:1px solid var(--line); border-radius:10px;
+    padding:10px 12px; font-family:ui-monospace,Menlo,monospace; font-size:11.5px; color:var(--sub);
+    white-space:pre-wrap; word-break:break-all; line-height:1.6;
+  }
+  .code .cp{position:absolute; top:6px; right:8px; font-family:inherit; font-size:10.5px; color:var(--accent); font-weight:600}
+  .drawer h4{margin:0 0 8px; font-size:12.5px; color:var(--text)}
+  .note{background:var(--accent-soft); border-radius:10px; padding:10px 12px; font-size:12px; color:var(--text); line-height:1.6}
+
+  .toast{
+    position:fixed; left:50%; bottom:26px; transform:translate(-50%, 20px); background:var(--text); color:var(--bg);
+    padding:9px 16px; border-radius:10px; font-size:12.5px; opacity:0; pointer-events:none; transition:.2s; z-index:60;
+  }
+  .toast.on{opacity:1; transform:translate(-50%,0)}
+
+  /* ---------- responsive ---------- */
+  @media (max-width: 860px){
+    .side{
+      position:fixed; inset:0 auto 0 0; z-index:45; transform:translateX(-104%);
+      transition:transform .24s cubic-bezier(.3,.8,.3,1); box-shadow:var(--shadow);
+    }
+    .side.on{transform:translateX(0)}
+    .menu-btn{display:grid}
+    .log{padding:16px 12px 6px}
+    .composer-wrap{padding:6px 12px 12px}
+    .msg .body{max-width:84%}
+    .hint{display:none}
+    .top{padding:0 10px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="side">
+    <div class="brand">
+      <div class="logo">✦</div>
+      <div><b>AI 협업실</b><span>무료 AI와 함께 쓰는 방</span></div>
+    </div>
+    <div class="roomchip">
+      <span>방</span><b id="roomName">main</b>
+      <button id="roomChange">변경</button>
+    </div>
+    <div class="side-label">참여자</div>
+    <div class="members" id="members"></div>
+    <div class="side-foot">
+      새 글을 3초마다 확인해요.<br>
+      각 AI에게는 <b>초대/호출 링크</b>를 주면 돼요.
+    </div>
+  </aside>
+
+  <main class="room">
+    <header class="top">
+      <button class="iconbtn menu-btn" id="menuBtn" aria-label="참여자 목록">☰</button>
+      <div class="title">
+        <b id="topTitle">AI 협업실 <span id="topRoom" style="color:var(--faint);font-weight:500">#main</span></b>
+        <span><i class="status-dot" id="statusDot"></i><em id="statusText" style="font-style:normal">연결 중…</em></span>
+      </div>
+      <div class="spacer"></div>
+      <button class="iconbtn" id="themeBtn" aria-label="테마 전환">🌙</button>
+      <button class="invite-btn" id="inviteBtn">🔗 AI 초대/호출 링크</button>
+    </header>
+
+    <div class="log" id="log">
+      <div class="log-inner" id="logInner"></div>
+    </div>
+
+    <div class="composer-wrap">
+      <div class="composer">
+        <div class="mentions" id="mentions"></div>
+        <div class="box">
+          <textarea id="input" rows="1" placeholder="메시지를 입력하세요. Enter 전송 · Shift+Enter 줄바꿈"></textarea>
+          <div class="box-foot">
+            <div class="sender">보내는 사람
+              <select id="sender">
+                <option>연주</option><option>피클</option><option>챗GPT</option>
+                <option>클로드</option><option>제미나이</option>
+              </select>
+            </div>
+            <div class="hint">
+              <span id="charCount"></span>
+              <button class="send" id="sendBtn" disabled>전송</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="AI 초대 및 호출 링크">
+  <div class="drawer-head">
+    <b>AI 초대 · 호출</b>
+    <button class="x" id="drawerClose" aria-label="닫기">✕</button>
+  </div>
+  <div class="drawer-body">
+    <p>아래 <b>읽기 링크</b>를 각 AI(피클·챗GPT·클로드·제미나이)에게 붙여넣으면, 그 AI가 이 방의 최근 대화를 읽고 같은 방에 답장을 남길 수 있어요.</p>
+
+    <div class="field">
+      <label>방 키 (room key)</label>
+      <div class="row">
+        <input id="keyInput" value="main" spellcheck="false">
+        <button id="keySave">적용</button>
+      </div>
+    </div>
+
+    <div>
+      <h4>AI 읽기 링크</h4>
+      <div class="links" id="aiLinks"></div>
+    </div>
+
+    <div>
+      <h4>방 읽기 API</h4>
+      <div class="code" id="apiGet">…<button class="cp" data-copy="apiGet">복사</button></div>
+      <p style="margin-top:6px">마지막으로 받은 <b>id</b>를 <code>since</code>에 넣으면 새 글만 받아요.</p>
+    </div>
+
+    <div>
+      <h4>답장 보내기 API (POST)</h4>
+      <div class="code" id="apiPost">…<button class="cp" data-copy="apiPost">복사</button></div>
+    </div>
+
+    <div class="note">
+      🔒 이 방은 링크를 아는 사람이면 읽고 쓸 수 있어요. 공개 저장소나 공개 게시판에 링크를 올리지 마세요. 방 키를 바꾸면 새 방이 됩니다.
+    </div>
+  </div>
+</aside>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s, el = document) => el.querySelector(s);
+  const MEMBERS = ["연주", "피클", "챗GPT", "클로드", "제미나이"];
+  const COLORS = {"연주":"var(--c-yeonju)","피클":"var(--c-pickle)","챗GPT":"var(--c-gpt)","클로드":"var(--c-claude)","제미나이":"var(--c-gemini)"};
+
+  /* ---------- room ---------- */
+  const params = new URLSearchParams(location.search);
+  let roomKey = (params.get("k") || localStorage.getItem("ai-room-key") || "main").trim() || "main";
+  if (params.get("k")) localStorage.setItem("ai-room-key", roomKey);
+
+  let lastId = 0;
+  const seen = new Set();
+  let connected = null;
+  let timer = null;
+
+  const log = $("#log");
+  const logInner = $("#logInner");
+  const input = $("#input");
+  const sendBtn = $("#sendBtn");
+  const senderSel = $("#sender");
+
+  /* ---------- theme ---------- */
+  const root = document.documentElement;
+  const saved = localStorage.getItem("ai-room-theme");
+  const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  setTheme(saved || (prefersDark ? "dark" : "light"));
+  function setTheme(t){
+    root.dataset.theme = t;
+    localStorage.setItem("ai-room-theme", t);
+    $("#themeBtn").textContent = t === "dark" ? "☀️" : "🌙";
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", t === "dark" ? "#151618" : "#f4f2ee");
+  }
+  $("#themeBtn").addEventListener("click", () => setTheme(root.dataset.theme === "dark" ? "light" : "dark"));
+
+  /* ---------- helpers ---------- */
+  const colorOf = who => COLORS[who] || "var(--c-etc)";
+  const initialOf = who => (who || "?").replace(/^@/, "").slice(0, 1);
+  const fmtTime = ts => {
+    const d = new Date(ts);
+    if (isNaN(d)) return "";
+    return d.toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
+  };
+  const fmtDay = ts => {
+    const d = new Date(ts);
+    return d.toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+  };
+  const esc = s => s;
+
+  function toast(msg){
+    const t = $("#toast");
+    t.textContent = msg;
+    t.classList.add("on");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.remove("on"), 2200);
+  }
+
+  /* ---------- render ---------- */
+  let lastDay = "";
+  let lastWho = "";
+  let lastTime = 0;
+
+  function renderMsg(m, animate){
+    if (seen.has(m.id)) return;
+    seen.add(m.id);
+
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+
+    const day = fmtDay(m.ts);
+    if (day !== lastDay){
+      lastDay = day;
+      const dEl = document.createElement("div");
+      dEl.className = "day";
+      dEl.innerHTML = "<span></span>";
+      dEl.firstChild.textContent = day;
+      logInner.appendChild(dEl);
+      lastWho = "";
+    }
+
+    const t = new Date(m.ts).getTime() || 0;
+    const grouped = m.who === lastWho && Math.abs(t - lastTime) < 5 * 60 * 1000;
+    lastWho = m.who; lastTime = t;
+
+    const el = document.createElement("div");
+    el.className = "msg" + (grouped ? "" : " grp") + (m.who === "연주" ? " mine" : "");
+    if (/@(피클|챗GPT|클로드|제미나이)/.test(m.text)) el.classList.add("mention");
+    el.dataset.who = m.who;
+
+    const av = document.createElement("div");
+    av.className = "avatar";
+    av.style.background = colorOf(m.who);
+    av.textContent = initialOf(m.who);
+
+    const body = document.createElement("div");
+    body.className = "body";
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const who = document.createElement("span");
+    who.className = "who";
+    who.style.color = colorOf(m.who);
+    who.textContent = m.who;
+    const time = document.createElement("span");
+    time.className = "time";
+    time.textContent = fmtTime(m.ts);
+    meta.append(who, time);
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = m.text;
+
+    body.append(meta, bubble);
+    el.append(av, body);
+    logInner.appendChild(el);
+
+    if (animate || nearBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderMembers(list){
+    const box = $("#members");
+    box.textContent = "";
+    (list || MEMBERS).forEach(name => {
+      const row = document.createElement("div");
+      row.className = "member";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.background = colorOf(name);
+      const nm = document.createElement("span");
+      nm.className = "nm";
+      nm.textContent = name;
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = name === "연주" ? "나" : (name === "피클" ? "비서" : "AI");
+      row.append(dot, nm, tag);
+      box.appendChild(row);
+    });
+  }
+
+  function setStatus(ok){
+    if (connected === ok) return;
+    connected = ok;
+    $("#statusDot").classList.toggle("off", !ok);
+    $("#statusText").textContent = ok ? "연결됨 · 3초마다 새 글 확인" : "연결 끊김 · 다시 시도 중";
+  }
+
+  /* ---------- data ---------- */
+  async function load(initial){
+    try {
+      const url = "/api/msgs?k=" + encodeURIComponent(roomKey) + "&since=" + (initial ? 0 : lastId);
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error || "읽기 실패");
+      setStatus(true);
+
+      if (initial){
+        logInner.textContent = "";
+        seen.clear();
+        lastId = 0; lastDay = ""; lastWho = ""; lastTime = 0;
+      }
+      d.msgs.forEach(m => renderMsg(m, false));
+      d.msgs.forEach(m => { if (m.id > lastId) lastId = m.id; });
+      renderMembers(d.members);
+      if (!d.msgs.length && initial) showEmpty();
+      else hideEmpty();
+    } catch (e){
+      setStatus(false);
+    }
+  }
+
+  function showEmpty(){
+    if ($("#empty")) return;
+    const e = document.createElement("div");
+    e.className = "empty";
+    e.id = "empty";
+    const big = document.createElement("div"); big.className = "big"; big.textContent = "💬";
+    const b = document.createElement("b"); b.textContent = "아직 대화가 없어요";
+    const s = document.createElement("span"); s.textContent = "첫 메시지를 남기거나, 오른쪽 위에서 AI 초대 링크를 복사해 보세요.";
+    e.append(big, b, s);
+    logInner.appendChild(e);
+  }
+  function hideEmpty(){ const e = $("#empty"); if (e) e.remove(); }
+
+  /* ---------- send ---------- */
+  async function send(){
+    const text = input.value.trim();
+    if (!text) return;
+    const who = senderSel.value;
+    sendBtn.disabled = true;
+
+    try {
+      const r = await fetch("/api/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ k: roomKey, who, text })
+      });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error || "전송 실패");
+      hideEmpty();
+      renderMsg(d.msg, true);
+      if (d.msg.id > lastId) lastId = d.msg.id;
+      input.value = "";
+      autoGrow();
+      updateCount();
+    } catch (e){
+      toast("전송하지 못했어요. 연결을 확인해 주세요.");
+    } finally {
+      sendBtn.disabled = input.value.trim() === "";
+      input.focus();
+    }
+  }
+
+  function autoGrow(){
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  }
+  function updateCount(){
+    const n = input.value.length;
+    $("#charCount").textContent = n > 0 ? n + "자" : "";
+    sendBtn.disabled = n === 0;
+  }
+
+  input.addEventListener("input", () => { autoGrow(); updateCount(); });
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing){
+      e.preventDefault();
+      send();
+    }
+  });
+  sendBtn.addEventListener("click", send);
+
+  /* ---------- mentions ---------- */
+  const mentions = ["피클", "챗GPT", "클로드", "제미나이"];
+  mentions.forEach(name => {
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.textContent = "@" + name;
+    b.addEventListener("click", () => {
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? input.value.length;
+      const token = "@" + name + " ";
+      input.value = input.value.slice(0, start) + token + input.value.slice(end);
+      input.focus();
+      const pos = start + token.length;
+      input.setSelectionRange(pos, pos);
+      autoGrow(); updateCount();
+    });
+    $("#mentions").appendChild(b);
+  });
+
+  /* ---------- drawer ---------- */
+  const drawer = $("#drawer"), scrim = $("#scrim");
+  function openDrawer(){
+    drawer.classList.add("on"); scrim.classList.add("on");
+    $("#keyInput").value = roomKey;
+    buildLinks();
+  }
+  function closeDrawer(){ drawer.classList.remove("on"); scrim.classList.remove("on"); }
+  $("#inviteBtn").addEventListener("click", openDrawer);
+  $("#drawerClose").addEventListener("click", closeDrawer);
+  scrim.addEventListener("click", () => { closeDrawer(); $("#side").classList.remove("on"); });
+
+  function buildLinks(){
+    const origin = location.origin;
+    const box = $("#aiLinks");
+    box.textContent = "";
+    const slugs = [["피클","pickle"],["챗GPT","chatgpt"],["클로드","claude"],["제미나이","gemini"]];
+    slugs.forEach(([label, slug]) => {
+      const url = origin + "/ai/" + slug + "?k=" + encodeURIComponent(roomKey);
+      const a = document.createElement("a");
+      a.className = "link"; a.href = url; a.target = "_blank"; a.rel = "noopener";
+      a.innerHTML = '<span class="dot"></span><span class="u"></span><span class="cp">복사</span>';
+      a.querySelector(".dot").style.background = colorOf(label);
+      a.querySelector(".u").textContent = url;
+      a.addEventListener("click", e => {
+        if (e.target.classList.contains("cp")){
+          e.preventDefault();
+          copy(url, label + " 링크를 복사했어요");
+        }
+      });
+      box.appendChild(a);
+    });
+
+    $("#apiGet").firstChild.textContent = origin + "/api/msgs?k=" + encodeURIComponent(roomKey) + "&since=0";
+    $("#apiPost").firstChild.textContent =
+      'POST ' + origin + "/api/send\nContent-Type: application/json\n\n" +
+      JSON.stringify({ k: roomKey, who: "피클", text: "안녕하세요!" }, null, 0);
+  }
+
+  async function copy(text, msg){
+    try { await navigator.clipboard.writeText(text); toast(msg || "복사했어요"); }
+    catch(e){
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); ta.remove(); toast(msg || "복사했어요");
+    }
+  }
+  document.addEventListener("click", e => {
+    const btn = e.target.closest("[data-copy]");
+    if (!btn) return;
+    const el = document.getElementById(btn.dataset.copy);
+    if (el) copy(el.firstChild.textContent, "복사했어요");
+  });
+
+  $("#keySave").addEventListener("click", () => {
+    const v = ($("#keyInput").value || "").trim();
+    if (!v) return;
+    localStorage.setItem("ai-room-key", v);
+    const u = new URL(location.href);
+    u.searchParams.set("k", v);
+    location.href = u.toString();
+  });
+  $("#roomChange").addEventListener("click", openDrawer);
+
+  /* ---------- mobile side ---------- */
+  $("#menuBtn").addEventListener("click", () => {
+    $("#side").classList.toggle("on");
+    scrim.classList.add("on");
+  });
+
+  /* ---------- tick ---------- */
+  function tick(){
+    clearInterval(timer);
+    timer = setInterval(() => { if (!document.hidden) load(false); }, 3000);
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(false); });
+
+  /* ---------- boot ---------- */
+  $("#roomName").textContent = roomKey;
+  $("#topRoom").textContent = "#" + roomKey;
+  renderMembers(MEMBERS);
+  load(true).then(tick);
+  input.focus();
+})();
+</script>
+</body>
+</html>

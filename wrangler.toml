@@ -1,0 +1,17 @@
+name = "ai-collab-room"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+# 정적 파일(public/index.html 등)은 Workers Assets가 서빙합니다.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# KV 저장소: 아래 id를 본인 것으로 바꿔 주세요.
+#   1) npx wrangler login
+#   2) npx wrangler kv namespace create ROOM_KV
+#   3) 출력된 id를 붙여넣기
+[[kv_namespaces]]
+binding = "ROOM_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
