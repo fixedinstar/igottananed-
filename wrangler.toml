@@ -1,4 +1,4 @@
-name = "ai-collab-room"
+name = "igottanamed"
 main = "src/worker.js"
 compatibility_date = "2025-06-01"
 workers_dev = true
