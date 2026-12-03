@@ -14,7 +14,7 @@ binding = "ASSETS"
 #   3) 출력된 id를 붙여넣기
 [[kv_namespaces]]
 binding = "ROOM_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "6c82b63655694652ad69dfeef483465d"
 
 # 무료 AI 3종 키는 시크릿으로 넣습니다(파일에 쓰지 마세요).
 #   npx wrangler secret put GEMINI_API_KEY
