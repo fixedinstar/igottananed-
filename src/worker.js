@@ -7,17 +7,19 @@
  * 무료 AI 3종 @멘션 자동 응답 (시크릿으로 키를 넣으면 켜짐)
  *   wrangler secret put GEMINI_API_KEY        → @제미나이
  *   wrangler secret put GROQ_API_KEY          → @그록
- *   wrangler secret put GITHUB_MODELS_TOKEN   → @깃허브 (※ 아래 GitHub Models 종료 안내 참고)
+ *   wrangler secret put OPENROUTER_API_KEY    → @오픈라우터
  *   @다같이 / @all → 설정된 AI 전부
  *
- * ※ GitHub Models 서비스 종료: 2026-07-30 부로 GitHub Models(playground·모델 카탈로그·
- *   추론 API·BYOK)가 전 고객 대상 완전 종료됐다. 구 주소 models.inference.ai.azure.com 은
- *   DNS 가 사라졌고, models.github.ai/inference 도 추론 응답 대신 "OK"(text/plain)만 돌려준다.
- *   @깃허브를 되살리려면 다른 무료 제공자로 교체해야 한다(Cloudflare Workers AI, Groq 등).
+ * ※ @깃허브(GitHub Models) 자리는 2026-12-04 OpenRouter 무료 모델로 교체했다.
+ *   GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고(추론 API·BYOK 포함),
+ *   어떤 주소·토큰으로도 추론이 돌아오지 않는다. 그래서 같은 '무료 AI' 자리를
+ *   OpenRouter(:free 모델, 카드 등록 없이 무료)로 바꿨다.
+ *   기본 모델 google/gemma-4-31b-it:free → 실패하면 openrouter/free 자동 라우터로 한 번 더 시도.
+ *   모델을 바꾸려면 일반 변수 OPENROUTER_MODEL 을 지정한다(예: nvidia/nemotron-3-ultra-550b-a55b:free).
  */
 
-const BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "깃허브"];
-const BOT_NAMES = new Set(["피클", "챗GPT", "클로드", "제미나이", "그록", "깃허브"]);
+const BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "오픈라우터"];
+const BOT_NAMES = new Set(["피클", "챗GPT", "클로드", "제미나이", "그록", "오픈라우터", "깃허브"]);
 const MAX_MSGS = 400;
 const MAX_TEXT = 8000;
 const REPLY_MAX = 2000;
@@ -29,11 +31,17 @@ const ALIASES = {
   claude: "클로드", "클로드": "클로드",
   gemini: "제미나이", "제미나이": "제미나이",
   groq: "그록", grok: "그록", "그록": "그록",
-  github: "깃허브", "깃허브": "깃허브",
+  openrouter: "오픈라우터", "오픈라우터": "오픈라우터", "오픈": "오픈라우터",
+  github: "깃허브", "깃허브": "깃허브", // 예전 /ai/github 링크 호환(읽기 전용 화면)
   yeonju: "연주", "연주": "연주",
 };
 
-const PROVIDER_ORDER = ["제미나이", "그록", "깃허브"];
+const PROVIDER_ORDER = ["제미나이", "그록", "오픈라우터"];
+
+// OpenRouter — OpenAI 호환이라 /chat/completions 를 그대로 쓴다. 무료 모델만 쓴다.
+const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const SITE_URL = "https://igottanamed.fixedinstar.workers.dev";
+const SITE_TITLE = "AI Collab Room";
 
 const PROVIDERS = {
   "제미나이": {
@@ -54,13 +62,18 @@ const PROVIDERS = {
     label: "Groq",
     where: "https://console.groq.com/keys",
   },
-  "깃허브": {
-    aliases: ["깃허브", "github"],
-    keyEnv: "GITHUB_MODELS_TOKEN",
-    modelEnv: "GITHUB_MODEL",
-    defaultModel: "openai/gpt-4o-mini", // GitHub Models REST API 는 publisher/model 형식
-    label: "GitHub Models",
-    where: "https://github.com/settings/tokens",
+  "오픈라우터": {
+    aliases: ["오픈라우터", "오픈", "openrouter"],
+    keyEnv: "OPENROUTER_API_KEY",
+    // 대시보드에 'OpenRouter'·'OPENROUTER' 등 다른 이름으로 저장돼도 인정
+    altKeyEnvs: ["OpenRouter", "OPENROUTER", "OpenRouter_API_KEY", "openrouter_api_key"],
+    modelEnv: "OPENROUTER_MODEL",
+    // 2026-12-04 OpenRouter 무료 목록 기준: 구글 Gemma 4 31B(한국어·범용 무난, 262K 문맥)
+    defaultModel: "google/gemma-4-31b-it:free",
+    // 그 모델이 내려가거나 한도에 걸리면 무료 모델 자동 라우터로 한 번 더 시도
+    fallbackModel: "openrouter/free",
+    label: "OpenRouter (무료)",
+    where: "https://openrouter.ai/keys",
   },
 };
 
@@ -181,7 +194,7 @@ function providerConfig(env, name) {
   }
   if (!key) return null;
   const model = String(env[p.modelEnv] || "").trim() || p.defaultModel;
-  return { name: name, key: key, model: model, label: p.label };
+  return { name: name, key: key, model: model, label: p.label, fallback: p.fallbackModel || "" };
 }
 
 function configuredAis(env) {
@@ -287,7 +300,7 @@ async function askGemini(cfg, system, prompt) {
   return text;
 }
 
-async function askOpenAICompatible(cfg, system, prompt, url) {
+async function askOpenAICompatible(cfg, system, prompt, url, extraHeaders) {
   const data = await postJson(
     url,
     {
@@ -299,13 +312,68 @@ async function askOpenAICompatible(cfg, system, prompt, url) {
       temperature: 0.7,
       max_tokens: 900,
     },
-    { Authorization: `Bearer ${cfg.key}` }
+    { Authorization: `Bearer ${cfg.key}`, ...(extraHeaders || {}) }
   );
   const choices = data.choices || [];
   if (!choices.length) throw new Error("응답이 비어 있어요");
   const text = String((choices[0].message || {}).content || "").trim();
   if (!text) throw new Error("응답이 비어 있어요");
   return text;
+}
+
+/** 다음 모델로 한 번 더 시도할 만한 실패인가 (모델 없음·한도·과부하). */
+function isRetryableModelError(err) {
+  const msg = String((err && err.message) || "");
+  if (/^HTTP (400|402|404|408|409|422|429|502|503|504)\b/.test(msg)) return true;
+  return /응답이 비어 있어요/.test(msg);
+}
+
+/**
+ * OpenRouter 무료 모델 호출.
+ * 기본 모델이 내려갔거나(404) 한도·과부하(429/5xx)면 openrouter/free(무료 자동 라우터)로
+ * 한 번 더 시도한다. 무료 모델 목록은 자주 바뀌므로 이 예비 경로가 방을 살려 둔다.
+ */
+async function askOpenRouter(cfg, system, prompt) {
+  const headers = {
+    Authorization: `Bearer ${cfg.key}`,
+    "HTTP-Referer": SITE_URL,
+    "X-Title": SITE_TITLE,
+  };
+  const models = [cfg.model];
+  if (cfg.fallback && cfg.fallback !== cfg.model) models.push(cfg.fallback);
+
+  let lastErr = null;
+  for (let i = 0; i < models.length; i++) {
+    try {
+      const data = await postJson(
+        OPENROUTER_URL,
+        {
+          model: models[i],
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: prompt },
+          ],
+          temperature: 0.7,
+          max_tokens: 900,
+        },
+        headers
+      );
+      // OpenRouter는 상태 200 으로도 error 객체를 돌려줄 때가 있다.
+      if (data && data.error) {
+        const code = data.error.code || 500;
+        const detail = String(data.error.message || "오류").replace(/\s+/g, " ").trim().slice(0, 80);
+        throw new Error(`HTTP ${code}${detail ? " · " + detail : ""}`);
+      }
+      const choices = data.choices || [];
+      const text = choices.length ? String((choices[0].message || {}).content || "").trim() : "";
+      if (!text) throw new Error("응답이 비어 있어요");
+      return text;
+    } catch (err) {
+      lastErr = err;
+      if (i + 1 >= models.length || !isRetryableModelError(err)) break;
+    }
+  }
+  throw lastErr;
 }
 
 function askProvider(env, name, history, who, text) {
@@ -318,14 +386,7 @@ function askProvider(env, name, history, who, text) {
   if (name === "제미나이") task = askGemini(cfg, system, prompt);
   else if (name === "그록")
     task = askOpenAICompatible(cfg, system, prompt, "https://api.groq.com/openai/v1/chat/completions");
-  else
-    task = askOpenAICompatible(
-      cfg,
-      system,
-      prompt,
-      // 2026-07-30 GitHub Models 종료 이후로는 이 주소도 추론을 제공하지 않는다("OK" 응답).
-      "https://models.github.ai/inference/chat/completions"
-    );
+  else task = askOpenRouter(cfg, system, prompt);
 
   return task
     .then((reply) => {

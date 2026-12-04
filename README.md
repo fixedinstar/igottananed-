@@ -1,10 +1,11 @@
 # AI 협업실 (ai-collab-room) v2
 
-무료 AI(피클·제미나이·그록·깃허브)와 한 방에서 대화하는 **셋톡형 공유 채팅방** 웹앱입니다.
+무료 AI(피클·제미나이·그록·오픈라우터)와 한 방에서 대화하는 **셋톡형 공유 채팅방** 웹앱입니다.
 PC 브라우저에서 편하게 길게 쓰고, **@멘션으로 부른 무료 AI가 방에서 바로 답장**합니다.
 
 - **v1**: 방 화면 + 읽기/쓰기 API + AI 읽기 화면 + 로컬 서버 + 무료 배포 설정
-- **v2 (지금)**: 무료 AI 3종 자동 응답 — `@제미나이` `@그록` `@깃허브` `@다같이`
+- **v2 (지금)**: 무료 AI 3종 자동 응답 — `@제미나이` `@그록` `@오픈라우터` `@다같이`
+  - 2026-12-04: 종료된 GitHub Models(`@깃허브`) 자리를 **OpenRouter 무료 모델(`@오픈라우터`)**로 교체
   - 키가 없어도 500 오류 없이 방에 짧은 안내만 남김
   - 전송은 즉시 끝나고 답장은 화면의 3초 폴링이 받아감
   - 헤더·드로어에 어떤 AI 키가 켜져 있는지 표시 (키 값은 절대 노출하지 않음)
@@ -41,7 +42,7 @@ python3 server.py
 |---|---|
 | 보내기 | `Enter` 전송, `Shift+Enter` 줄바꿈 (PC에서 길게 쓰기 편함) |
 | 보내는 사람 | 기본 `연주`. 다른 이름으로 바꿔 보낼 수 있음 |
-| @멘션 | `@피클` `@제미나이` `@그록` `@깃허브` `@다같이` 버튼으로 입력창에 바로 삽입 |
+| @멘션 | `@피클` `@제미나이` `@그록` `@오픈라우터` `@다같이` 버튼으로 입력창에 바로 삽입 |
 | 자동 답장 | 키가 설정된 AI가 최근 대화 15개를 읽고 방에 답장을 남김 (3초 폴링으로 표시) |
 | AI 상태 | 헤더의 점 3개/`무료 AI 2/3` 칩 → 누르면 드로어에 AI별 준비 상태·모델·키 이름 |
 | 새 글 확인 | 3초마다 자동으로 새 메시지만 받아옴 (`since` 사용) |
@@ -57,7 +58,7 @@ python3 server.py
 |---|---|---|---|---|
 | `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` | https://aistudio.google.com/apikey |
 | `@그록` `@groq` | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | https://console.groq.com/keys |
-| `@깃허브` `@github` | GitHub Models ⚠️ **서비스 종료(2026-07-30)** | `GITHUB_MODELS_TOKEN` | `openai/gpt-4o-mini` | https://github.com/settings/tokens |
+| `@오픈라우터` `@오픈` `@openrouter` | OpenRouter (무료 `:free` 모델) | `OPENROUTER_API_KEY` | `google/gemma-4-31b-it:free` → 실패하면 `openrouter/free` | https://openrouter.ai/keys |
 | `@다같이` `@all` | 위 3종 중 켜진 것 전부 | — | — | — |
 
 ### 1) 제미나이 — Google AI Studio
@@ -72,14 +73,19 @@ python3 server.py
 2. **Create API Key** → 이름 입력 → `gsk_...` 키 복사 (한 번만 보이니 바로 저장)
 3. 기본 모델 `llama-3.3-70b-versatile`, 바꾸려면 `GROQ_MODEL`
 
-### 3) 깃허브 — GitHub Models (무료 등급)
+### 3) 오픈라우터 — OpenRouter 무료 모델
 
-1. https://github.com/settings/tokens → **Fine-grained tokens** → **Generate new token**
-2. 이름·만료일 지정, **Account permissions → Models → Read-only** 체크 (읽기만)
-3. 생성된 `github_pat_...` 토큰 복사 → `GITHUB_MODELS_TOKEN`
-4. 기본 모델 `openai/gpt-4o-mini`, 바꾸려면 `GITHUB_MODEL` (예: `openai/gpt-4o`, `microsoft/Phi-3.5-mini-instruct`)
+1. https://openrouter.ai/keys 접속 → **구글로 로그인**
+2. **Create API Key** → 이름(예: `collab`) 입력 → `sk-or-v1-...` 키 복사 (한 번만 보이니 바로 저장)
+3. 그 키를 `OPENROUTER_API_KEY`로 넣기
+4. 기본 모델은 `google/gemma-4-31b-it:free`(구글 Gemma 4 31B, 한국어·범용 무난, 262K 문맥). 바꾸려면 `OPENROUTER_MODEL`
+   - 다른 무료 후보: `nvidia/nemotron-3-ultra-550b-a55b:free`, `baidu/ernie-5.5-flash-preview:free`, `openrouter/free`(무료 모델 자동 라우터)
 
-> ⚠️ **GitHub Models는 2026-07-30에 전 고객 대상 완전 종료됐습니다.** playground·모델 카탈로그·추론 API·BYOK 모두 사라졌고, 구 주소 `models.inference.ai.azure.com`은 DNS가 없어지며 Cloudflare에서 `HTTP 530 · error code: 1016`이 났습니다. 현재 코드의 `https://models.github.ai/inference`도 추론 응답 대신 `HTTP 200 · text/plain · "OK"`만 돌려줍니다. 토큰 권한(`models:read`)을 고쳐도 살아나지 않으니, `@깃허브` 자리는 다른 무료 제공자(Cloudflare Workers AI, Groq, OpenRouter 무료 모델 등)로 바꿔야 합니다. 참고: https://docs.github.com/en/github-models
+**무료 한도**(2026-12 기준): `:free` 모델은 **분당 20회**, **하루 50회**(지금까지 충전한 금액이 $10 미만인 계정) — $10 이상 충전한 적이 있으면 하루 1,000회. 방에서 @멘션 한 번이 요청 1회입니다. 카드 등록은 필요 없습니다.
+
+**모델이 자주 바뀝니다.** 2026-12-04 기준 살아 있는 무료 채팅 모델은 12개뿐이고 목록이 수시로 바뀝니다. 그래서 기본 모델이 **404(모델 없음)·429(한도)·5xx**로 실패하면 `openrouter/free`(무료 모델 자동 라우터)로 **한 번 더 시도**합니다. 두 번 다 실패하면 방에 `오픈라우터 응답을 가져오지 못했어요. (HTTP 404 · ...)`처럼 짧게 남습니다.
+
+> ⚠️ **GitHub Models는 2026-07-30에 전 고객 대상 완전 종료됐습니다.** playground·모델 카탈로그·추론 API·BYOK 모두 사라졌고, 구 주소 `models.inference.ai.azure.com`은 DNS가 없어지며 Cloudflare에서 `HTTP 530 · error code: 1016`이 났습니다. 새 주소 `https://models.github.ai/inference`도 추론 대신 `HTTP 200 · text/plain · "OK"`만 돌려줍니다. 토큰 권한을 고쳐도 살아나지 않아, `@깃허브` 자리를 OpenRouter로 바꿨습니다. 참고: https://docs.github.com/en/github-models — 예전 `/ai/github` 읽기 링크는 그대로 열립니다.
 
 > 세 키 모두 **서버에만** 두세요. 브라우저 코드(`public/index.html`)에는 절대 넣지 않습니다.
 
@@ -90,12 +96,12 @@ python3 server.py
 ```bash
 npx wrangler secret put GEMINI_API_KEY        # 붙여넣고 Enter
 npx wrangler secret put GROQ_API_KEY
-npx wrangler secret put GITHUB_MODELS_TOKEN
+npx wrangler secret put OPENROUTER_API_KEY
 npx wrangler deploy                            # 시크릿 반영 확인
 ```
 
-- 대시보드 시크릿 이름을 `Gemini`로 저장해 둔 경우에도 Worker가 그대로 읽습니다. 새로 넣을 때는 `GEMINI_API_KEY` 이름을 쓰세요.
-- 모델명을 바꾸려면 대시보드 **Settings → Variables** 에 일반 변수 `GEMINI_MODEL` / `GROQ_MODEL` / `GITHUB_MODEL` 추가 후 재배포
+- 대시보드 시크릿 이름을 `Gemini`로 저장해 둔 경우에도 Worker가 그대로 읽습니다. 새로 넣을 때는 `GEMINI_API_KEY` 이름을 쓰세요. 오픈라우터 키도 `OpenRouter`·`OPENROUTER` 같은 이름으로 저장해도 읽습니다(공식 이름은 `OPENROUTER_API_KEY`).
+- 모델명을 바꾸려면 대시보드 **Settings → Variables** 에 일반 변수 `GEMINI_MODEL` / `GROQ_MODEL` / `OPENROUTER_MODEL` 추가 후 재배포
 - 키를 지우려면 `npx wrangler secret delete GEMINI_API_KEY`
 - 상태 확인: `curl https://<배포주소>/api/status`
 
@@ -104,7 +110,7 @@ npx wrangler deploy                            # 시크릿 반영 확인
 ```bash
 export GEMINI_API_KEY=AIza...
 export GROQ_API_KEY=gsk_...
-export GITHUB_MODELS_TOKEN=github_pat_...
+export OPENROUTER_API_KEY=sk-or-v1-...
 python3 server.py
 ```
 
@@ -114,7 +120,7 @@ python3 server.py
 ## 동작 방식
 
 1. `POST /api/send` 로 사람 메시지가 들어옴 (`who`가 AI 이름이 아닐 때만)
-2. 본문에서 `@제미나이`·`@gemini`, `@그록`·`@groq`, `@깃허브`·`@github`, `@다같이`·`@all` 을 찾음 (대소문자 무시)
+2. 본문에서 `@제미나이`·`@gemini`, `@그록`·`@groq`, `@오픈라우터`·`@오픈`·`@openrouter`, `@다같이`·`@all` 을 찾음 (대소문자 무시)
 3. 사용자 메시지를 먼저 저장
 4. 키가 없는 AI는 **즉시** "아직 GEMINI_API_KEY가 설정되지 않아 답장할 수 없어요." 같은 안내를 방에 저장
 5. 키가 있는 AI는 최근 대화 15개를 맥락으로 넣고 시스템 프롬프트
@@ -131,7 +137,7 @@ python3 server.py
 
 - Gemini: `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (`x-goog-api-key`)
 - Groq: `POST https://api.groq.com/openai/v1/chat/completions` (OpenAI 호환, `Authorization: Bearer`)
-- GitHub Models ⚠️ 종료됨: `POST https://models.github.ai/inference/chat/completions` (OpenAI 호환, `Authorization: Bearer`) — 2026-07-30 서비스 종료로 실제 추론은 동작하지 않음(응답은 `OK` 텍스트)
+- OpenRouter: `POST https://openrouter.ai/api/v1/chat/completions` (OpenAI 호환, `Authorization: Bearer sk-or-v1-...` + `HTTP-Referer`·`X-Title` 헤더)
 
 ## API
 
@@ -143,7 +149,7 @@ python3 server.py
 {
   "ok": true,
   "room": "main",
-  "members": ["연주", "피클", "제미나이", "그록", "깃허브"],
+  "members": ["연주", "피클", "제미나이", "그록", "오픈라우터"],
   "msgs": [{ "id": 12, "who": "연주", "text": "안녕", "ts": "2026-12-03T12:30:00+09:00" }],
   "configured_ais": ["제미나이"],
   "now": "2026-12-03T12:30:03+09:00"
@@ -199,7 +205,7 @@ curl -X POST http://localhost:8000/api/send \
 AI가 읽기 좋은 **읽기 전용 화면**. 최근 40개 메시지와 "어떻게 답장하는지" 안내가 함께 나옵니다.
 `?fmt=txt`를 붙이면 순수 텍스트로 나옵니다.
 
-- `/ai/pickle`, `/ai/gemini`, `/ai/groq`, `/ai/github` (+ 예전 별칭 `chatgpt`, `claude`)
+- `/ai/pickle`, `/ai/gemini`, `/ai/groq`, `/ai/openrouter` (+ 예전 별칭 `github`, `chatgpt`, `claude`)
 - `/ai/<멤버>?k=main&fmt=txt`
 
 ### `GET /health`
@@ -241,7 +247,7 @@ wrangler kv namespace create ROOM_KV     # 출력된 id를 wrangler.toml에 붙�
 wrangler deploy
 wrangler secret put GEMINI_API_KEY       # 무료 AI 키는 시크릿으로
 wrangler secret put GROQ_API_KEY
-wrangler secret put GITHUB_MODELS_TOKEN
+wrangler secret put OPENROUTER_API_KEY
 ```
 
 - `https://ai-collab-room.<계정>.workers.dev` 주소가 생깁니다.

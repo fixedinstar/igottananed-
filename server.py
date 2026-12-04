@@ -2,7 +2,7 @@
 """AI 협업실 v2 — 로컬/Render에서 바로 돌아가는 Flask + SQLite 서버.
 
 v2에서 달라진 점
-  - 무료 AI 3종(제미나이·그록·깃허브)을 @멘션으로 자동 호출
+  - 무료 AI 3종(제미나이·그록·오픈라우터)을 @멘션으로 자동 호출
   - 키가 없으면 500 대신 방에 짧은 안내 메시지를 남김
   - 답장 생성은 백그라운드 스레드에서 → POST /api/send 는 즉시 응답, 화면은 3초 폴링으로 수신
 
@@ -15,13 +15,13 @@ v2에서 달라진 점
     GEMINI_MODEL          기본 gemini-2.5-flash
     GROQ_API_KEY          Groq Console 키
     GROQ_MODEL            기본 llama-3.3-70b-versatile
-    GITHUB_MODELS_TOKEN   GitHub PAT (models:read)
-    GITHUB_MODEL          기본 openai/gpt-4o-mini
+    OPENROUTER_API_KEY    OpenRouter 키 (sk-or-v1-...)
+    OPENROUTER_MODEL      기본 google/gemma-4-31b-it:free
 
-※ GitHub Models 서비스 종료(2026-07-30): playground·모델 카탈로그·추론 API·BYOK 가 전 고객
-  대상 완전 종료됐다. 구 주소 models.inference.ai.azure.com 은 DNS 가 사라졌고,
-  models.github.ai/inference 도 추론 대신 "OK"(text/plain)만 돌려준다. @깃허브를 살리려면
-  다른 무료 제공자(Cloudflare Workers AI, Groq 등)로 교체해야 한다.
+※ @깃허브(GitHub Models) 자리는 2026-12-04 OpenRouter 무료 모델로 교체했다.
+  GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고(추론 API·BYOK 포함),
+  어떤 주소·토큰으로도 추론이 돌아오지 않는다. 그래서 같은 '무료 AI' 자리를
+  OpenRouter(:free 모델, 카드 등록 없이 무료)로 바꿨다.
     DB_PATH, PORT, DEFAULT_ROOM
 """
 import contextlib
@@ -46,9 +46,9 @@ REPLY_MAX = 2000
 CONTEXT_LIMIT = 15
 
 # 방에 참여하는 이름 (자동 응답 AI 3종 포함)
-BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "깃허브"]
+BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "오픈라우터"]
 # AI가 쓴 메시지에는 자동 응답을 걸지 않는다(무한 루프 방지)
-BOT_NAMES = {"피클", "챗GPT", "클로드", "제미나이", "그록", "깃허브"}
+BOT_NAMES = {"피클", "챗GPT", "클로드", "제미나이", "그록", "오픈라우터", "깃허브"}
 
 MEMBER_ALIASES = {
     "pickle": "피클", "피클": "피클",
@@ -56,7 +56,8 @@ MEMBER_ALIASES = {
     "claude": "클로드", "클로드": "클로드",
     "gemini": "제미나이", "제미나이": "제미나이",
     "groq": "그록", "grok": "그록", "그록": "그록",
-    "github": "깃허브", "깃허브": "깃허브",
+    "openrouter": "오픈라우터", "오픈라우터": "오픈라우터", "오픈": "오픈라우터",
+    "github": "깃허브", "깃허브": "깃허브",  # 예전 /ai/github 링크 호환(읽기 전용 화면)
     "yeonju": "연주", "연주": "연주",
 }
 
@@ -78,17 +79,26 @@ PROVIDERS = {
         "where": "https://console.groq.com/keys",
         "label": "Groq",
     },
-    "깃허브": {
-        "aliases": ["깃허브", "github"],
-        "env": "GITHUB_MODELS_TOKEN",
-        "model_env": "GITHUB_MODEL",
-        # GitHub Models REST API 는 publisher/model 형식을 쓴다.
-        "default_model": "openai/gpt-4o-mini",
-        "where": "https://github.com/settings/tokens",
-        "label": "GitHub Models",
+    "오픈라우터": {
+        "aliases": ["오픈라우터", "오픈", "openrouter"],
+        "env": "OPENROUTER_API_KEY",
+        # 대시보드에 'OpenRouter'·'OPENROUTER' 등 다른 이름으로 저장돼도 인정
+        "alt_envs": ["OpenRouter", "OPENROUTER", "OpenRouter_API_KEY", "openrouter_api_key"],
+        "model_env": "OPENROUTER_MODEL",
+        # 2026-12-04 OpenRouter 무료 목록 기준: 구글 Gemma 4 31B(한국어·범용 무난, 262K 문맥)
+        "default_model": "google/gemma-4-31b-it:free",
+        # 그 모델이 내려가거나 한도에 걸리면 무료 모델 자동 라우터로 한 번 더 시도
+        "fallback_model": "openrouter/free",
+        "where": "https://openrouter.ai/keys",
+        "label": "OpenRouter (무료)",
     },
 }
-PROVIDER_ORDER = ["제미나이", "그록", "깃허브"]
+PROVIDER_ORDER = ["제미나이", "그록", "오픈라우터"]
+
+# OpenRouter — OpenAI 호환이라 /chat/completions 를 그대로 쓴다. 무료 모델만 쓴다.
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+SITE_URL = "https://igottanamed.fixedinstar.workers.dev"
+SITE_TITLE = "AI Collab Room"
 
 SYSTEM_PROMPT = (
     "너는 AI 협업실의 {name}이야. 최근 대화를 보고 핵심만 간결하게 답해 줘. "
@@ -186,9 +196,20 @@ def provider_config(name):
         return None
     key = (os.environ.get(p["env"]) or "").strip()
     if not key:
+        for alt in p.get("alt_envs") or []:
+            key = (os.environ.get(alt) or "").strip()
+            if key:
+                break
+    if not key:
         return None
     model = (os.environ.get(p["model_env"]) or "").strip() or p["default_model"]
-    return {"name": name, "key": key, "model": model, "label": p["label"]}
+    return {
+        "name": name,
+        "key": key,
+        "model": model,
+        "label": p["label"],
+        "fallback": p.get("fallback_model") or "",
+    }
 
 
 def configured_ais():
@@ -292,7 +313,7 @@ def ask_gemini(cfg, system, prompt):
     return text
 
 
-def ask_openai_compatible(cfg, system, prompt, url):
+def ask_openai_compatible(cfg, system, prompt, url, extra_headers=None):
     data = http_json(
         url,
         {
@@ -304,7 +325,7 @@ def ask_openai_compatible(cfg, system, prompt, url):
             "temperature": 0.7,
             "max_tokens": 900,
         },
-        headers={"Authorization": f"Bearer {cfg['key']}"},
+        headers={"Authorization": f"Bearer {cfg['key']}", **(extra_headers or {})},
     )
     choices = data.get("choices") or []
     if not choices:
@@ -320,15 +341,65 @@ def ask_groq(cfg, system, prompt):
     return ask_openai_compatible(cfg, system, prompt, url)
 
 
-def ask_github(cfg, system, prompt):
-    # 2026-07-30 GitHub Models 종료 이후로는 이 주소도 추론을 제공하지 않는다("OK" 응답).
-    url = os.environ.get(
-        "GITHUB_MODELS_ENDPOINT", "https://models.github.ai/inference/chat/completions"
-    )
-    return ask_openai_compatible(cfg, system, prompt, url)
+def _retry_with_next_model(reason):
+    """다음 모델로 한 번 더 시도할 만한 실패인가 (모델 없음·한도·과부하)."""
+    if "응답이 비어 있어요" in reason:
+        return True
+    return re.match(r"^HTTP (400|402|404|408|409|422|429|502|503|504)\b", reason) is not None
 
 
-ASKERS = {"제미나이": ask_gemini, "그록": ask_groq, "깃허브": ask_github}
+def ask_openrouter(cfg, system, prompt):
+    """OpenRouter 무료 모델 호출.
+
+    기본 모델이 내려갔거나(404) 한도·과부하(429/5xx)면 openrouter/free(무료 자동 라우터)로
+    한 번 더 시도한다. 무료 모델 목록은 자주 바뀌므로 이 예비 경로가 방을 살려 둔다.
+    """
+    url = os.environ.get("OPENROUTER_API_URL", OPENROUTER_URL)
+    headers = {
+        "Authorization": f"Bearer {cfg['key']}",
+        "HTTP-Referer": SITE_URL,
+        "X-Title": SITE_TITLE,
+    }
+    models = [cfg["model"]]
+    fallback = cfg.get("fallback") or ""
+    if fallback and fallback != cfg["model"]:
+        models.append(fallback)
+
+    last_error = None
+    for i, model in enumerate(models):
+        try:
+            data = http_json(
+                url,
+                {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.7,
+                    "max_tokens": 900,
+                },
+                headers=headers,
+            )
+            # OpenRouter 는 상태 200 으로도 error 객체를 돌려줄 때가 있다.
+            if isinstance(data, dict) and data.get("error"):
+                err = data["error"]
+                code = err.get("code") or 500
+                detail = re.sub(r"\s+", " ", str(err.get("message") or "오류")).strip()[:80]
+                raise ProviderError(f"HTTP {code}" + (f" · {detail}" if detail else ""))
+            choices = data.get("choices") or []
+            text = str((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+            if not text:
+                raise ProviderError("응답이 비어 있어요")
+            return text
+        except ProviderError as e:
+            last_error = e
+            if i + 1 >= len(models) or not _retry_with_next_model(e.reason):
+                break
+    raise last_error
+
+
+ASKERS = {"제미나이": ask_gemini, "그록": ask_groq, "오픈라우터": ask_openrouter}
 
 
 def build_prompt(history, who, text, name):

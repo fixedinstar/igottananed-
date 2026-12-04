@@ -11,7 +11,7 @@
     --text:#2b2926; --sub:#7d776d; --faint:#a9a49a;
     --accent:#d9557b; --accent-soft:#fbe9ef; --shadow:0 1px 2px rgba(43,41,38,.05),0 8px 24px rgba(43,41,38,.06);
     --c-yeonju:#d9557b; --c-pickle:#3f9d6b; --c-gpt:#0f9f7c; --c-claude:#cf6a45; --c-gemini:#5f74e8;
-    --c-groq:#e0732f; --c-github:#57606a; --c-etc:#8a8a8a;
+    --c-groq:#e0732f; --c-openrouter:#4f6b8f; --c-etc:#8a8a8a;
     --radius:16px;
   }
   html[data-theme="dark"]{
@@ -19,7 +19,7 @@
     --text:#eceae6; --sub:#9b9fa7; --faint:#6d727b;
     --accent:#ef7d9d; --accent-soft:#3a2530; --shadow:0 1px 2px rgba(0,0,0,.4),0 12px 32px rgba(0,0,0,.35);
     --c-yeonju:#ef7d9d; --c-pickle:#5cbc88; --c-gpt:#2fc39d; --c-claude:#e58a63; --c-gemini:#8898ff;
-    --c-groq:#ff9a5c; --c-github:#b6bcc6; --c-etc:#9a9a9a;
+    --c-groq:#ff9a5c; --c-openrouter:#9db6d4; --c-etc:#9a9a9a;
   }
   *{box-sizing:border-box}
   html,body{height:100%}
@@ -283,7 +283,7 @@
     <div class="members" id="members"></div>
     <div class="side-foot">
       새 글을 3초마다 확인해요.<br>
-      <b>@제미나이</b> <b>@그록</b> <b>@깃허브</b>처럼 부르면<br>키가 있는 AI가 바로 답해요.
+      <b>@제미나이</b> <b>@그록</b> <b>@오픈라우터</b>처럼 부르면<br>키가 있는 AI가 바로 답해요.
     </div>
   </aside>
 
@@ -296,7 +296,7 @@
       </div>
       <div class="spacer"></div>
       <button class="aichip" id="aiChip" title="무료 AI 키 상태 · 눌러서 자세히">
-        <span class="lights"><i data-ai="제미나이"></i><i data-ai="그록"></i><i data-ai="깃허브"></i></span>
+        <span class="lights"><i data-ai="제미나이"></i><i data-ai="그록"></i><i data-ai="오픈라우터"></i></span>
         <span class="txt" id="aiChipText">AI 상태 확인 중…</span>
       </button>
       <button class="iconbtn" id="themeBtn" aria-label="테마 전환">🌙</button>
@@ -315,12 +315,12 @@
         </div>
         <div class="mentions" id="mentions"></div>
         <div class="box">
-          <textarea id="input" rows="1" placeholder="메시지를 입력하세요. @제미나이 @그록 @깃허브 @다같이 로 AI를 부를 수 있어요"></textarea>
+          <textarea id="input" rows="1" placeholder="메시지를 입력하세요. @제미나이 @그록 @오픈라우터 @다같이 로 AI를 부를 수 있어요"></textarea>
           <div class="box-foot">
             <div class="sender"><span class="sender-lbl">보내는 사람</span>
               <select id="sender">
                 <option>연주</option><option>피클</option><option>제미나이</option>
-                <option>그록</option><option>깃허브</option>
+                <option>그록</option><option>오픈라우터</option>
               </select>
             </div>
             <div class="foot-actions">
@@ -341,12 +341,12 @@
     <button class="x" id="drawerClose" aria-label="닫기">✕</button>
   </div>
   <div class="drawer-body">
-    <p>아래 <b>읽기 링크</b>를 각 AI(피클·제미나이·그록·깃허브)에게 붙여넣으면, 그 AI가 이 방의 최근 대화를 읽고 같은 방에 답장을 남길 수 있어요.</p>
+    <p>아래 <b>읽기 링크</b>를 각 AI(피클·제미나이·그록·오픈라우터)에게 붙여넣으면, 그 AI가 이 방의 최근 대화를 읽고 같은 방에 답장을 남길 수 있어요.</p>
 
     <div>
       <h4>무료 AI 자동 응답</h4>
       <div class="links" id="aiStatusList"></div>
-      <p style="margin-top:8px"><b>@제미나이</b> · <b>@그록</b> · <b>@깃허브</b>로 부르면 키가 있는 AI가 바로 답해요. <b>@다같이</b>는 켜져 있는 AI 전부를 부릅니다. 키는 서버에만 있고 화면에는 나오지 않아요.</p>
+      <p style="margin-top:8px"><b>@제미나이</b> · <b>@그록</b> · <b>@오픈라우터</b>로 부르면 키가 있는 AI가 바로 답해요. <b>@다같이</b>는 켜져 있는 AI 전부를 부릅니다. 키는 서버에만 있고 화면에는 나오지 않아요.</p>
     </div>
 
     <div class="field">
@@ -388,11 +388,11 @@
 (() => {
   "use strict";
   const $ = (s, el = document) => el.querySelector(s);
-  const MEMBERS = ["연주", "피클", "제미나이", "그록", "깃허브"];
-  const AI_NAMES = ["제미나이", "그록", "깃허브"];
-  const PROVIDER_ENV = {"제미나이":"GEMINI_API_KEY","그록":"GROQ_API_KEY","깃허브":"GITHUB_MODELS_TOKEN"};
-  const TAGS = {"연주":"나","피클":"비서","챗GPT":"AI","클로드":"AI","제미나이":"Gemini","그록":"Groq","깃허브":"Models"};
-  const COLORS = {"연주":"var(--c-yeonju)","피클":"var(--c-pickle)","챗GPT":"var(--c-gpt)","클로드":"var(--c-claude)","제미나이":"var(--c-gemini)","그록":"var(--c-groq)","깃허브":"var(--c-github)"};
+  const MEMBERS = ["연주", "피클", "제미나이", "그록", "오픈라우터"];
+  const AI_NAMES = ["제미나이", "그록", "오픈라우터"];
+  const PROVIDER_ENV = {"제미나이":"GEMINI_API_KEY","그록":"GROQ_API_KEY","오픈라우터":"OPENROUTER_API_KEY"};
+  const TAGS = {"연주":"나","피클":"비서","챗GPT":"AI","클로드":"AI","제미나이":"Gemini","그록":"Groq","오픈라우터":"OpenRouter"};
+  const COLORS = {"연주":"var(--c-yeonju)","피클":"var(--c-pickle)","챗GPT":"var(--c-gpt)","클로드":"var(--c-claude)","제미나이":"var(--c-gemini)","그록":"var(--c-groq)","오픈라우터":"var(--c-openrouter)"};
 
   /* ---------- room ---------- */
   const params = new URLSearchParams(location.search);
@@ -479,7 +479,7 @@
 
     const el = document.createElement("div");
     el.className = "msg" + (grouped ? "" : " grp") + (m.who === "연주" ? " mine" : "");
-    if (/@(피클|챗GPT|클로드|제미나이|그록|깃허브|다같이|gemini|groq|github|all)/i.test(m.text)) el.classList.add("mention");
+    if (/@(피클|챗GPT|클로드|제미나이|그록|오픈라우터|오픈|깃허브|다같이|gemini|groq|openrouter|github|all)/i.test(m.text)) el.classList.add("mention");
     el.dataset.who = m.who;
 
     const av = document.createElement("div");
@@ -722,7 +722,7 @@
   sendBtn.addEventListener("click", send);
 
   /* ---------- mentions ---------- */
-  const mentions = ["피클", "제미나이", "그록", "깃허브", "다같이"];
+  const mentions = ["피클", "제미나이", "그록", "오픈라우터", "다같이"];
   mentions.forEach(name => {
     const b = document.createElement("button");
     b.className = "chip";
@@ -759,7 +759,7 @@
     const origin = location.origin;
     const box = $("#aiLinks");
     box.textContent = "";
-    const slugs = [["피클","pickle"],["제미나이","gemini"],["그록","groq"],["깃허브","github"]];
+    const slugs = [["피클","pickle"],["제미나이","gemini"],["그록","groq"],["오픈라우터","openrouter"]];
     slugs.forEach(([label, slug]) => {
       const url = origin + "/ai/" + slug + "?k=" + encodeURIComponent(roomKey);
       const a = document.createElement("a");
