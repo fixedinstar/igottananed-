@@ -9,6 +9,8 @@
  *   wrangler secret put OPENROUTER_API_KEY    → @오픈라우터
  *   @다같이 / @all → 설정된 AI 전부
  *
+ * 2026-12-04: @태그 없이 말해도 제미나이·오픈라우터가 함께 답한다(태그를 풀어 달라는 요청).
+ *   @멘션이 하나라도 있으면 예전처럼 지목된 AI만 답하고, AI가 쓴 메시지는 부르지 않는다.
  * 2026-12-04: Groq(@그록)과 GitHub Models(@깃허브)를 방에서 정리하고
  *   무료 AI 2종(제미나이·오픈라우터)만 남겼다. GitHub Models 는 2026-07-30
  *   전 고객 대상 완전 종료됐고, Groq 은 키를 쓰지 않아 자리만 차지했다.
@@ -18,7 +20,7 @@
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터"];
-const BOT_NAMES = new Set(["피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "깃허브"]);
+const BOT_NAMES = new Set(["피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "깃허브", "그록"]);
 // 방을 떠난 AI — 예전 대화 기록에 남아 있어도 참여자 목록에는 다시 올리지 않는다.
 const RETIRED_MEMBERS = new Set(["그록", "깃허브"]);
 const MAX_MSGS = 400;
@@ -37,6 +39,8 @@ const ALIASES = {
 };
 
 const PROVIDER_ORDER = ["제미나이", "오픈라우터"];
+// @멘션이 하나도 없는 사람 메시지에 자동으로 답하는 AI (2026-12-04 "태그 풀어줘")
+const DEFAULT_AIS = ["제미나이", "오픈라우터"];
 
 // OpenRouter — OpenAI 호환이라 /chat/completions 를 그대로 쓴다. 무료 모델만 쓴다.
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -226,6 +230,26 @@ function mentionedAis(text) {
     if (hit) found.push(name);
   });
   return found;
+}
+
+/**
+ * 본문에 @멘션이 하나라도 있는가.
+ * 이름을 몰라도(@모르는이름) 멘션으로 친다 — 주소 속 @(a@b.com)는 멘션이 아니다.
+ */
+function hasAnyMention(text) {
+  return /(^|[^0-9A-Za-z_@])@[0-9A-Za-z가-힣]/.test(String(text || ""));
+}
+
+/**
+ * 사람 메시지에 답할 AI와, 태그 없이 자동으로 부른 것인지.
+ *  - AI가 쓴 메시지 → 아무도 부르지 않는다(무한 루프 방지)
+ *  - @멘션이 하나도 없으면 → 제미나이·오픈라우터가 함께 (auto)
+ *  - @멘션이 있으면 → 지목된 AI만 (@피클만 부르면 즉시 호출 없음)
+ */
+function respondersFor(who, text) {
+  if (BOT_NAMES.has(who)) return { names: [], auto: false };
+  if (!hasAnyMention(text)) return { names: DEFAULT_AIS.slice(), auto: true };
+  return { names: mentionedAis(text), auto: false };
 }
 
 /* ------------------------------------------------ AI 호출 */
@@ -434,12 +458,16 @@ async function apiSend(request, env, ctx) {
   if (!text) return json({ ok: false, error: "text is required" }, 400);
 
   // 사람 메시지에만 반응하고, 맥락은 '이 메시지 직전'까지 쓴다.
-  const names = BOT_NAMES.has(who) ? [] : mentionedAis(text);
+  const asked = respondersFor(who, text);
+  const names = asked.names;
   const room = await readRoom(env, k);
   const history = names.length ? room.msgs.slice(-CONTEXT_LIMIT).map((m) => ({ who: m.who, text: m.text })) : [];
 
   const pending = names.filter((n) => !!providerConfig(env, n));
-  const notices = names.filter((n) => !providerConfig(env, n)).map((n) => ({ who: n, text: noteFor(n) }));
+  // 태그 없이 자동으로 부른 경우에는 키 없는 AI 안내를 남기지 않는다(메시지마다 안내가 쌓이지 않게)
+  const notices = asked.auto
+    ? []
+    : names.filter((n) => !providerConfig(env, n)).map((n) => ({ who: n, text: noteFor(n) }));
 
   const saved = await appendMessages(env, k, [{ who: who, text: text }].concat(notices));
   const userMsg = saved[0];
@@ -456,6 +484,7 @@ async function apiSend(request, env, ctx) {
     replies: savedNotices,
     pending: pending,
     mentioned: names,
+    auto: asked.auto,
   });
 }
 

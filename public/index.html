@@ -307,7 +307,7 @@
     <div class="members" id="members"></div>
     <div class="side-foot">
       새 글을 3초마다 확인해요.<br>
-      <b>@제미나이</b> <b>@오픈라우터</b>처럼 부르면<br>키가 있는 AI가 바로 답해요.
+      태그 없이 말하면 <b>제미나이·오픈라우터</b>가<br>함께 답해요.
     </div>
   </aside>
 
@@ -340,7 +340,7 @@
         </div>
         <div class="mentions" id="mentions"></div>
         <div class="box">
-          <textarea id="input" rows="1" placeholder="메시지를 입력하세요. @제미나이 @오픈라우터 @다같이 로 AI를 부를 수 있어요"></textarea>
+          <textarea id="input" rows="1" placeholder="메시지를 입력하세요. 태그 없이 말하면 제미나이·오픈라우터가 함께 답해요 (@로 한 명만 부를 수도 있어요)"></textarea>
           <div class="box-foot">
             <div class="sender"><span class="sender-lbl">보내는 사람</span>
               <select id="sender">
@@ -371,7 +371,7 @@
     <div>
       <h4>무료 AI 자동 응답</h4>
       <div class="links" id="aiStatusList"></div>
-      <p style="margin-top:8px"><b>@제미나이</b> · <b>@오픈라우터</b>로 부르면 키가 있는 AI가 바로 답해요. <b>@다같이</b>는 켜져 있는 AI 전부를 부릅니다. 키는 서버에만 있고 화면에는 나오지 않아요.</p>
+      <p style="margin-top:8px"><b>태그 없이</b> 그냥 말해도 <b>제미나이·오픈라우터</b>가 함께 답해요. <b>@제미나이</b> · <b>@오픈라우터</b>처럼 한 명만 지목하면 그 AI만, <b>@다같이</b>는 켜진 AI 전부가 답합니다. 키는 서버에만 있고 화면에는 나오지 않아요.</p>
     </div>
 
     <div class="field">
@@ -619,7 +619,7 @@
       $("#aiChip").title = "켜진 무료 AI: " + configuredAis.join(", ") + " (눌러서 자세히)";
     } else {
       txt.textContent = "무료 AI 키 없음";
-      $("#aiChip").title = "키를 넣으면 @멘션 자동 답장이 켜져요 (눌러서 자세히)";
+      $("#aiChip").title = "키를 넣으면 태그 없이도 AI가 답해요 (눌러서 자세히)";
     }
     if (changed){
       renderMembers();
