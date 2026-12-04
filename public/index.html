@@ -6,6 +6,8 @@
 <meta name="theme-color" content="#f6f5f2">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="/apple-touch-icon.png">
+<!-- 홈 화면에 추가한 웹앱이 앱처럼 뜨고 아이콘 배지(setAppBadge)를 쓸 수 있게 하는 매니페스트 -->
+<link rel="manifest" href="/manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI 협업실">
@@ -140,7 +142,19 @@
 
   /* ---------- composer ---------- */
   .composer-wrap{padding:8px 22px 18px; background:linear-gradient(to top, var(--bg) 72%, transparent)}
-  .composer{max-width:820px; margin:0 auto}
+  .composer{max-width:820px; margin:0 auto; position:relative}
+  /* ---------- unread badge ---------- */
+  .unread-badge{
+    position:absolute; left:50%; bottom:calc(100% + 10px); transform:translateX(-50%);
+    display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 15px;
+    border-radius:999px; background:var(--accent); color:#fff;
+    font-size:12.5px; font-weight:700; letter-spacing:-.1px; white-space:nowrap; z-index:5;
+    box-shadow:0 6px 18px rgba(43,41,38,.2); animation:badgeIn .18s ease-out;
+  }
+  .unread-badge[hidden]{display:none}
+  .unread-badge:hover{filter:brightness(1.05)}
+  @keyframes badgeIn{from{opacity:0; transform:translate(-50%,6px)}to{opacity:1; transform:translate(-50%,0)}}
+  @media (prefers-reduced-motion: reduce){ .unread-badge{animation:none} }
   .mentions{display:flex; gap:6px; flex-wrap:wrap; padding:0 2px 8px}
   .chip{
     font-size:12px; padding:4px 10px; border-radius:999px; background:var(--surface);
@@ -319,6 +333,7 @@
 
     <div class="composer-wrap">
       <div class="composer">
+        <button class="unread-badge" id="unreadBadge" hidden type="button">↓ 새 메시지 0개</button>
         <div class="thinking" id="thinking" hidden>
           <span class="dots"><i></i><i></i><i></i></span>
           <span id="thinkingText">답장 작성 중…</span>
@@ -413,6 +428,7 @@
   const seen = new Set();
   let connected = null;
   let timer = null;
+  let unreadCount = 0; // 내가 보지 않은 새 메시지 수 (탭 제목·화면 배지·홈 아이콘 배지에 같이 쓴다)
   let lastMembers = MEMBERS.slice();
   let configuredAis = [];
   let lastAiKey = null;
@@ -424,6 +440,48 @@
   const input = $("#input");
   const sendBtn = $("#sendBtn");
   const senderSel = $("#sender");
+  const unreadBadge = $("#unreadBadge");
+
+  /* ---------- 안 읽은 메시지 ---------- */
+  // 맨 아래에서 이만큼 안쪽이면 "지금 보고 있다"고 본다.
+  const NEAR_BOTTOM_PX = 120;
+  const isNearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM_PX;
+
+  function updateUnread(){
+    const n = unreadCount;
+    // 1) 탭 제목
+    document.title = n > 0 ? "(" + n + ") AI 협업실" : "AI 협업실";
+    // 2) 입력창 위 플로팅 배지
+    if (unreadBadge){
+      unreadBadge.textContent = "↓ 새 메시지 " + n + "개";
+      unreadBadge.hidden = n <= 0;
+    }
+    // 3) 홈 화면 앱 아이콘 배지 (iOS 16.4+ 홈 화면 웹앱 · 안드로이드 크롬). 미지원이면 조용히 넘어간다.
+    try{
+      if ("setAppBadge" in navigator){
+        if (n > 0) navigator.setAppBadge(n).catch(() => {});
+        else if ("clearAppBadge" in navigator) navigator.clearAppBadge().catch(() => {});
+      }
+    } catch (e){}
+  }
+
+  function markRead(){
+    if (unreadCount === 0) return;
+    unreadCount = 0;
+    updateUnread();
+  }
+
+  function scrollToBottom(){
+    // .log 에 scroll-behavior:smooth 가 걸려 있어 scrollTop 대입만으로는 여러 글이 한꺼번에 들어올 때
+    // 중간에서 멈춘다. 따라 내려갈 때는 즉시, 배지를 눌렀을 때만 부드럽게 내린다.
+    log.style.scrollBehavior = "auto";
+    log.scrollTop = log.scrollHeight;
+    log.style.scrollBehavior = "";
+  }
+  function scrollToBottomSmooth(){
+    try { log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }); }
+    catch (e){ scrollToBottom(); }
+  }
 
   /* ---------- theme ---------- */
   const root = document.documentElement;
@@ -519,7 +577,8 @@
     el.append(av, body);
     logInner.appendChild(el);
 
-    if (animate || nearBottom) log.scrollTop = log.scrollHeight;
+    // 화면이 가려져 있을 때는 따라 내리지 않는다. 돌아왔을 때 "새 메시지 N개"로 알려 주려는 것.
+    if (animate || (!document.hidden && nearBottom)) scrollToBottom();
   }
 
   function renderMembers(list){
@@ -650,12 +709,21 @@
         lastId = 0; lastDay = ""; lastWho = ""; lastTime = 0;
       }
       if (d.configured_ais) setAiState(d.configured_ais);
+      // 새로 들어온 메시지 중 내가 보낸 것이 아닌 것 — 안 읽음 계산 대상
+      const incoming = initial ? [] : d.msgs.filter(m => !seen.has(m.id) && m.who !== senderSel.value);
       d.msgs.forEach(m => renderMsg(m, false));
       d.msgs.forEach(m => { if (m.id > lastId) lastId = m.id; });
       d.msgs.forEach(m => { if (pendingAI.has(m.who)) clearPending(m.who); });
       renderMembers(d.members);
       if (!d.msgs.length && initial) showEmpty();
       else hideEmpty();
+      // 처음 열 때는 항상 맨 아래(최신)부터 보여 준다.
+      if (initial) scrollToBottom();
+
+      if (incoming.length && (document.hidden || !isNearBottom())){
+        unreadCount += incoming.length;
+        updateUnread();
+      }
     } catch (e){
       setStatus(false);
     }
@@ -680,6 +748,7 @@
     if (!text) return;
     const who = senderSel.value;
     sendBtn.disabled = true;
+    markRead(); // 내가 말을 걸었으니 새 메시지 배지는 내린다
 
     try {
       const r = await fetch("/api/send", {
@@ -857,17 +926,36 @@
   });
 
   /* ---------- tick ---------- */
+  // 화면이 보일 때는 3초, 가려져 있을 때도 12초마다 확인한다.
+  // 가려진 동안 들어온 글을 세어 두어야 홈 화면 아이콘 배지에 숫자가 뜬다.
   function tick(){
-    clearInterval(timer);
-    timer = setInterval(() => { if (!document.hidden) load(false); }, 3000);
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      await load(false);
+      tick();
+    }, document.hidden ? 12000 : 3000);
   }
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(false); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden){
+      load(false).then(() => { if (isNearBottom()) markRead(); });
+    }
+    tick(); // 주기를 다시 맞춘다(가려짐↔보임 전환)
+  });
+  window.addEventListener("focus", () => { if (!document.hidden && isNearBottom()) markRead(); });
+
+  // 메시지 목록을 맨 아래까지 내리면 읽은 것으로 본다.
+  log.addEventListener("scroll", () => { if (unreadCount && isNearBottom()) markRead(); }, { passive: true });
+  // 배지를 누르면 맨 아래로 내려가며 초기화
+  if (unreadBadge){
+    unreadBadge.addEventListener("click", () => { scrollToBottomSmooth(); markRead(); });
+  }
 
   /* ---------- boot ---------- */
   $("#roomName").textContent = roomKey;
   $("#topRoom").textContent = "#" + roomKey;
   renderMembers(MEMBERS);
   renderAiStatusList();
+  updateUnread(); // 처음 열 때는 제목·배지를 0으로 맞춘다
   load(true).then(() => { fetchAiStatus(); tick(); });
   input.focus();
 })();
