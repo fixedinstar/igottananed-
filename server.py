@@ -343,7 +343,8 @@ def ask_openrouter(cfg, system, prompt):
                         {"role": "user", "content": prompt},
                     ],
                     "temperature": 0.7,
-                    "max_tokens": 900,
+                    # 무료 모델은 추론(reasoning) 토큰을 먼저 쓰는 경우가 있어, 답이 비지 않도록 여유를 둔다
+                    "max_tokens": 2048,
                 },
                 headers=headers,
             )
@@ -356,7 +357,8 @@ def ask_openrouter(cfg, system, prompt):
             choices = data.get("choices") or []
             text = str((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
             if not text:
-                raise ProviderError("응답이 비어 있어요")
+                why = (choices[0].get("finish_reason") or "no-content") if choices else "no-choice"
+                raise ProviderError(f"응답이 비어 있어요({why})")
             return text
         except ProviderError as e:
             last_error = e

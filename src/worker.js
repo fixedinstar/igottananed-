@@ -325,7 +325,8 @@ async function askOpenRouter(cfg, system, prompt) {
             { role: "user", content: prompt },
           ],
           temperature: 0.7,
-          max_tokens: 900,
+          // 무료 모델은 추론(reasoning) 토큰을 먼저 쓰는 경우가 있어, 답이 비지 않도록 여유를 둔다
+          max_tokens: 2048,
         },
         headers
       );
@@ -337,7 +338,10 @@ async function askOpenRouter(cfg, system, prompt) {
       }
       const choices = data.choices || [];
       const text = choices.length ? String((choices[0].message || {}).content || "").trim() : "";
-      if (!text) throw new Error("응답이 비어 있어요");
+      if (!text) {
+        const why = choices.length ? choices[0].finish_reason || "no-content" : "no-choice";
+        throw new Error(`응답이 비어 있어요(${why})`);
+      }
       return text;
     } catch (err) {
       lastErr = err;
