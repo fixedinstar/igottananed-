@@ -8,14 +8,18 @@
  *   wrangler secret put GEMINI_API_KEY        → @제미나이
  *   wrangler secret put OPENROUTER_API_KEY    → @오픈라우터
  *   wrangler secret put COHERE_API_KEY        → @코히어 (Cohere Trial 키, 월 1,000회 무료)
- *   wrangler.toml [ai] binding = "AI"          → @클플 (Cloudflare Workers AI, 바인딩만 있으면 켜짐)
+ *   wrangler.toml [ai] binding = "AI"          → @클라우드플레어 (Cloudflare Workers AI, 바인딩만 있으면 켜짐)
  *   @다같이 / @all → 설정된 AI 전부
  *
- * 2026-12-04: Cohere(@코히어)와 Cloudflare Workers AI(@클플)를 방에 추가했다.
+ * 2026-12-04: Cohere(@코히어)와 Cloudflare Workers AI(@클라우드플레어)를 방에 추가했다.
  *   Cohere 는 v2 Chat API(POST https://api.cohere.com/v2/chat, Authorization: Bearer).
  *   기본 모델 command-a-03-2025(Trial 20회/분) → 404/429/5xx/타임아웃이면 command-r7b-12-2024 로 한 번 더.
  *   Workers AI 는 시크릿이 아니라 wrangler [ai] 바인딩(env.AI)으로 켜진다.
  *   기본 모델 @cf/meta/llama-3.3-70b-instruct-fp8-fast, 응답은 {response:"..."} 또는 choices[0].message.content.
+ *
+ * 2026-12-04: @클플 이름을 @클라우드플레어로 바꿨다(연주 님 요청).
+ *   @클플·@클웨·@클페·@workersai 는 그대로 별칭으로 인식되고,
+ *   예전 이름 '클플'로 남은 대화는 RETIRED_MEMBERS 로 참여자 목록에서 빠진다.
  *
  * 2026-12-04: @태그 없이 말해도 제미나이·오픈라우터가 함께 답한다(태그를 풀어 달라는 요청).
  *   @멘션이 하나라도 있으면 예전처럼 지목된 AI만 답하고, AI가 쓴 메시지는 부르지 않는다.
@@ -29,12 +33,13 @@
  *   모델을 바꾸려면 일반 변수 OPENROUTER_MODEL 을 지정한다(예: nvidia/nemotron-3.5-lightning:free).
  */
 
-const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클플"];
+const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 const BOT_NAMES = new Set([
-  "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클플", "깃허브", "그록",
+  "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
-// 방을 떠난 AI — 예전 대화 기록에 남아 있어도 참여자 목록에는 다시 올리지 않는다.
-const RETIRED_MEMBERS = new Set(["그록", "깃허브"]);
+// 방을 떠났거나 이름이 바뀐 AI — 예전 대화 기록에 남아 있어도 참여자 목록에는 다시 올리지 않는다.
+// '클플'은 2026-12-04 '클라우드플레어'로 이름을 바꾸기 전의 이름이다.
+const RETIRED_MEMBERS = new Set(["그록", "깃허브", "클플"]);
 const MAX_MSGS = 400;
 const MAX_TEXT = 8000;
 const REPLY_MAX = 2000;
@@ -47,15 +52,15 @@ const ALIASES = {
   gemini: "제미나이", "제미나이": "제미나이",
   openrouter: "오픈라우터", "오픈라우터": "오픈라우터", "오픈": "오픈라우터",
   cohere: "코히어", "코히어": "코히어",
-  workersai: "클플", "workers-ai": "클플", "클플": "클플", "클웨": "클플", "클페": "클플",
+  workersai: "클라우드플레어", "workers-ai": "클라우드플레어", "클라우드플레어": "클라우드플레어", "클웨": "클라우드플레어", "클페": "클라우드플레어", "클플": "클라우드플레어",
   github: "깃허브", "깃허브": "깃허브", // 예전 /ai/github 링크 호환(읽기 전용 화면)
   yeonju: "연주", "연주": "연주",
 };
 
-const PROVIDER_ORDER = ["제미나이", "오픈라우터", "코히어", "클플"];
+const PROVIDER_ORDER = ["제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // @멘션이 하나도 없는 사람 메시지에 자동으로 답하는 AI (2026-12-04 "태그 풀어줘")
 // 이 중 실제로 켜진(키·바인딩이 있는) AI만 답한다 — 꺼진 AI는 태그 없는 호출에서 조용히 건너뛴다.
-const DEFAULT_AIS = ["제미나이", "오픈라우터", "코히어", "클플"];
+const DEFAULT_AIS = ["제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 
 // OpenRouter — OpenAI 호환이라 /chat/completions 를 그대로 쓴다. 무료 모델만 쓴다.
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -109,8 +114,8 @@ const PROVIDERS = {
     label: "Cohere Command A",
     where: "https://dashboard.cohere.com/api-keys",
   },
-  "클플": {
-    aliases: ["클플", "클웨", "클페", "workersai", "workers-ai", "cloudflare"],
+  "클라우드플레어": {
+    aliases: ["클라우드플레어", "클플", "클웨", "클페", "workersai", "workers-ai", "cloudflare"],
     // 시크릿이 아니라 wrangler [ai] 바인딩으로 켜진다. env.AI 가 있으면 설정된 것.
     binding: "AI",
     modelEnv: "WORKERS_AI_MODEL",
@@ -564,7 +569,7 @@ const ASKERS = {
   "제미나이": askGemini,
   "오픈라우터": askOpenRouter,
   "코히어": askCohere,
-  "클플": askWorkersAI,
+  "클라우드플레어": askWorkersAI,
 };
 
 function askProvider(env, name, history, who, text) {

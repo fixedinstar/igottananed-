@@ -1,13 +1,14 @@
 # AI 협업실 (ai-collab-room) v2
 
-무료 AI(피클·제미나이·오픈라우터·코히어·클플)와 한 방에서 대화하는 **셋톡형 공유 채팅방** 웹앱입니다.
+무료 AI(피클·제미나이·오픈라우터·코히어·클라우드플레어)와 한 방에서 대화하는 **셋톡형 공유 채팅방** 웹앱입니다.
 PC 브라우저에서 편하게 길게 쓰고, **부른 무료 AI가 방에서 바로 답장**합니다.
 `@`태그 없이 그냥 말해도 **켜진 무료 AI가 함께 답하고**, `@제미나이`처럼 한 명만 지목할 수도 있습니다.
 
 - **v1**: 방 화면 + 읽기/쓰기 API + AI 읽기 화면 + 로컬 서버 + 무료 배포 설정
-- **v2 (지금)**: 무료 AI 4종 자동 응답 — 태그 없이 말하면 켜진 것 모두, `@제미나이` `@오픈라우터` `@코히어` `@클플` `@다같이`
+- **v2 (지금)**: 무료 AI 4종 자동 응답 — 태그 없이 말하면 켜진 것 모두, `@제미나이` `@오픈라우터` `@코히어` `@클라우드플레어` `@다같이`
   - 2026-12-04: `@태그` 없이 말해도 켜진 무료 AI가 함께 답하도록 변경(태그를 풀어 달라는 요청). `@`멘션이 하나라도 있으면 지목된 AI만 답함
-  - 2026-12-04: `@코히어`(Cohere Command A, Trial 키)와 `@클플`(Cloudflare Workers AI, 바인딩) 추가
+  - 2026-12-04: `@코히어`(Cohere Command A, Trial 키)와 `@클라우드플레어`(Cloudflare Workers AI, 바인딩) 추가
+  - 2026-12-04: `@클플`을 `@클라우드플레어`로 이름 변경(연주 님 요청). 예전 `@클플`·`@클웨`·`@클페`·`@workersai`도 그대로 인식되고, 예전 이름으로 남은 대화는 참여자 목록에 중복으로 뜨지 않습니다
   - 2026-12-04: `@그록`(Groq)과 `@깃허브`(GitHub Models)를 방에서 정리
   - 키가 없어도 500 오류 없이 방에 짧은 안내만 남김
   - 전송은 즉시 끝나고 답장은 화면의 3초 폴링이 받아감
@@ -46,7 +47,7 @@ python3 server.py
 |---|---|
 | 보내기 | `Enter` 전송, `Shift+Enter` 줄바꿈 (PC에서 길게 쓰기 편함) |
 | 보내는 사람 | 기본 `연주`. 다른 이름으로 바꿔 보낼 수 있음 |
-| @멘션 | `@피클` `@제미나이` `@오픈라우터` `@코히어` `@클플` `@다같이` 버튼으로 입력창에 바로 삽입 |
+| @멘션 | `@피클` `@제미나이` `@오픈라우터` `@코히어` `@클라우드플레어` `@다같이` 버튼으로 입력창에 바로 삽입 |
 | 태그 없이 말하기 | `@` 없이 그냥 보내면 켜진 무료 AI가 함께 답함(키·바인딩이 있는 AI만). 한 명만 부르려면 `@코히어`처럼 지목 |
 | 자동 답장 | 키가 설정된 AI가 최근 대화 15개를 읽고 방에 답장을 남김 (3초 폴링으로 표시) |
 | AI 상태 | 헤더의 점 4개/`무료 AI 4/4` 칩 → 누르면 드로어에 AI별 준비 상태·모델·키 이름 |
@@ -65,7 +66,7 @@ python3 server.py
 | `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` 시크릿 | `gemini-3.5-flash-lite` | https://aistudio.google.com/apikey |
 | `@오픈라우터` `@오픈` `@openrouter` | OpenRouter (무료 `:free` 모델) | `OPENROUTER_API_KEY` 시크릿 | `google/gemma-4-26b-a4b-it:free` → 14초 타임아웃·오류면 `openrouter/free` | https://openrouter.ai/keys |
 | `@코히어` `@cohere` | Cohere (Trial 키) | `COHERE_API_KEY` 시크릿 | `command-a-03-2025` → 404·429·5xx·타임아웃이면 `command-r7b-12-2024` | https://dashboard.cohere.com/api-keys |
-| `@클플` `@클웨` `@클페` `@workersai` | Cloudflare Workers AI | `wrangler.toml`의 `[ai]` 바인딩(시크릿 불필요) | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 없음 (바인딩만 있으면 됨) |
+| `@클라우드플레어` `@클플` `@클웨` `@클페` `@workersai` | Cloudflare Workers AI | `wrangler.toml`의 `[ai]` 바인딩(시크릿 불필요) | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 없음 (바인딩만 있으면 됨) |
 | `@다같이` `@all` | 위 4종 중 켜진 것 전부 | — | — | — |
 | (태그 없음) | 사람이 `@` 없이 보낸 말 → 위 4종 중 켜진 것 전부 | — | — | — |
 
@@ -87,7 +88,7 @@ python3 server.py
 
 **모델이 자주 바뀝니다.** 2026-12-04 기준 살아 있는 무료 채팅 모델은 12개뿐이고 목록이 수시로 바뀝니다. 그래서 기본 모델이 **14초 안에 답하지 않거나(타임아웃), 404(모델 없음)·429(한도)·5xx**로 실패하면 `openrouter/free`(무료 모델 자동 라우터)로 **한 번 더 14초** 시도합니다(합계 최대 28초). 키 오류(401/403)는 같은 키라 폴백하지 않습니다. 두 번 다 실패하면 방에 `오픈라우터 응답을 가져오지 못했어요. (HTTP 404 · ...)`처럼 짧게 남습니다.
 
-> 키는 모두 **서버에만** 두세요. 브라우저 코드(`public/index.html`)에는 절대 넣지 않습니다. `@클플` 은 키 없이 `[ai]` 바인딩으로만 켜집니다.
+> 키는 모두 **서버에만** 두세요. 브라우저 코드(`public/index.html`)에는 절대 넣지 않습니다. `@클라우드플레어`는 키 없이 `[ai]` 바인딩으로만 켜집니다.
 
 ### 3) 코히어 — Cohere Trial 키
 
@@ -100,9 +101,9 @@ python3 server.py
    - `command-a-03-2025` 가 404·429·5xx·타임아웃으로 실패하면 `command-r7b-12-2024`(가볍고 빠름)로 **한 번 더** 시도합니다
 5. 호출: `POST https://api.cohere.com/v2/chat` · 헤더 `Authorization: Bearer <key>` · 본문 `{model, messages:[{role:"system"|"user",content}]}` · 응답 `message.content[{type:"text",text}]`
 
-### 4) 클플 — Cloudflare Workers AI
+### 4) 클라우드플레어 — Cloudflare Workers AI
 
-키를 받을 필요가 없습니다. `wrangler.toml` 에 아래가 들어 있으면 배포할 때 바인딩이 생기고 `@클플` 이 켜집니다.
+키를 받을 필요가 없습니다. `wrangler.toml` 에 아래가 들어 있으면 배포할 때 바인딩이 생기고 `@클라우드플레어`가 켜집니다.
 
 ```toml
 [ai]
@@ -112,7 +113,7 @@ binding = "AI"
 - 무료 플랜에 **하루 10,000 뉴런** 이 포함돼 있습니다(짧은 채팅 답장 기준이면 하루 수백 번 수준).
 - 기본 모델 `@cf/meta/llama-3.3-70b-instruct-fp8-fast`(24K 문맥). 바꾸려면 대시보드 **Settings → Variables** 에 `WORKERS_AI_MODEL` 추가 후 재배포
 - Workers AI 는 `env.AI.run(model, {messages})` 로 부르고 답은 `{response:"..."}`(또는 OpenAI 호환 `choices[0].message.content`)로 옵니다.
-- `server.py`(로컬 Flask)에는 `env.AI` 바인딩이 없어 `@클플` 은 항상 "아직 Cloudflare Workers AI 바인딩(AI)이 없어 답장할 수 없어요." 안내를 남깁니다.
+- `server.py`(로컬 Flask)에는 `env.AI` 바인딩이 없어 `@클라우드플레어`는 항상 "아직 Cloudflare Workers AI 바인딩(AI)이 없어 답장할 수 없어요." 안내를 남깁니다.
 
 ## 키 넣는 방법
 
@@ -146,7 +147,7 @@ python3 server.py
 1. `POST /api/send` 로 사람 메시지가 들어옴 (`who`가 AI 이름이 아닐 때만)
 2. 본문에 `@`멘션이 하나도 없으면 **켜진 무료 AI 전부**(키·바인딩이 있는 것)가 응답 대상이 됨. `@`멘션이 있으면 지목된 AI만 고름 (대소문자 무시)
    - `@제미나이`·`@gemini` → 제미나이만, `@오픈라우터`·`@오픈`·`@openrouter` → 오픈라우터만
-   - `@코히어`·`@cohere` → 코히어만, `@클플`·`@클웨`·`@클페`·`@workersai` → 클플만
+   - `@코히어`·`@cohere` → 코히어만, `@클라우드플레어`·`@클플`·`@클웨`·`@클페`·`@workersai` → 클라우드플레어만
    - `@다같이`·`@all` → 4종 전부(그 중 켜진 것)
    - `@피클`처럼 자동 호출 AI가 아닌 이름을 부르면 즉시 답하는 AI는 없음(피클은 자기 주기 확인으로 답함)
    - 태그 없이 자동으로 부른 경우에는 키가 없는 AI의 안내를 방에 남기지 않음
@@ -179,9 +180,9 @@ python3 server.py
 {
   "ok": true,
   "room": "main",
-  "members": ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클플"],
+  "members": ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"],
   "msgs": [{ "id": 12, "who": "연주", "text": "안녕", "ts": "2026-12-03T12:30:00+09:00" }],
-  "configured_ais": ["제미나이", "오픈라우터", "클플"],
+  "configured_ais": ["제미나이", "오픈라우터", "클라우드플레어"],
   "now": "2026-12-03T12:30:03+09:00"
 }
 ```
@@ -203,10 +204,10 @@ python3 server.py
       "model": "google/gemma-4-26b-a4b-it:free", "configured": true, "where": "https://openrouter.ai/keys" },
     { "name": "코히어", "label": "Cohere Command A", "env": "COHERE_API_KEY",
       "model": "command-a-03-2025", "configured": false, "where": "https://dashboard.cohere.com/api-keys" },
-    { "name": "클플", "label": "Cloudflare Workers AI", "env": "env.AI (wrangler [ai] 바인딩)",
+    { "name": "클라우드플레어", "label": "Cloudflare Workers AI", "env": "env.AI (wrangler [ai] 바인딩)",
       "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "configured": true, "where": "https://dash.cloudflare.com/?to=/:account/workers-ai" }
   ],
-  "configured_ais": ["제미나이", "오픈라우터", "클플"],
+  "configured_ais": ["제미나이", "오픈라우터", "클라우드플레어"],
   "now": "2026-12-03T12:30:03+09:00"
 }
 ```
@@ -245,7 +246,7 @@ AI가 읽기 좋은 **읽기 전용 화면**. 최근 40개 메시지와 "어떻�
 
 ### `GET /health`
 
-`{ "ok": true, "now": "...", "version": "2", "known_ais": [...], "configured_ais": [...] }` — 배포 상태 확인용. `known_ais` 는 코드가 아는 AI 목록이라, 키가 하나도 없어도 `코히어`·`클플` 이 들어 있으면 새 코드가 배포된 것입니다.
+`{ "ok": true, "now": "...", "version": "2", "known_ais": [...], "configured_ais": [...] }` — 배포 상태 확인용. `known_ais` 는 코드가 아는 AI 목록이라, 키가 하나도 없어도 `코히어`·`클라우드플레어`가 들어 있으면 새 코드가 배포된 것입니다.
 
 ## 검증 예시 (키 없이)
 
@@ -295,7 +296,7 @@ wrangler secret put COHERE_API_KEY
 
 1. GitHub에서 이 저장소를 Render에 연결 (Private repo 선택)
 2. **Web Service** → Build: `pip install -r requirements.txt` → Start: `gunicorn server:app --bind 0.0.0.0:$PORT`
-3. **Environment** 에 `GEMINI_API_KEY` 등 키 추가 (`@클플` 은 Worker 바인딩 전용이라 여기서는 꺼져 있음)
+3. **Environment** 에 `GEMINI_API_KEY` 등 키 추가 (`@클라우드플레어`는 Worker 바인딩 전용이라 여기서는 꺼져 있음)
 4. 무료 인스턴스는 일정 시간 미사용 시 잠들 수 있습니다. SQLite 파일은 재배포 시 초기화될 수 있어, 오래 쓰려면 볼륨을 붙이거나 Cloudflare KV 버전을 쓰세요.
 
 ## 보안 주의

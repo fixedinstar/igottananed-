@@ -80,7 +80,7 @@
   .status-dot{width:6px;height:6px;border-radius:50%;background:#4cc07a; display:inline-block}
   .status-dot.off{background:#d05555}
   .aichip{
-    display:flex; align-items:center; gap:7px; height:30px; max-width:min(300px, 42vw); padding:0 11px;
+    display:flex; align-items:center; gap:7px; height:30px; max-width:min(360px, 46vw); padding:0 11px;
     border-radius:999px; border:1px solid var(--line); background:var(--surface);
     font-size:11.5px; color:var(--sub); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
@@ -320,7 +320,7 @@
       </div>
       <div class="spacer"></div>
       <button class="aichip" id="aiChip" title="무료 AI 키 상태 · 눌러서 자세히">
-        <span class="lights"><i data-ai="제미나이"></i><i data-ai="오픈라우터"></i><i data-ai="코히어"></i><i data-ai="클플"></i></span>
+        <span class="lights"><i data-ai="제미나이"></i><i data-ai="오픈라우터"></i><i data-ai="코히어"></i><i data-ai="클라우드플레어"></i></span>
         <span class="txt" id="aiChipText">AI 상태 확인 중…</span>
       </button>
       <button class="iconbtn" id="themeBtn" aria-label="테마 전환">🌙</button>
@@ -345,7 +345,7 @@
             <div class="sender"><span class="sender-lbl">보내는 사람</span>
               <select id="sender">
                 <option>연주</option><option>피클</option><option>제미나이</option>
-                <option>오픈라우터</option><option>코히어</option><option>클플</option>
+                <option>오픈라우터</option><option>코히어</option><option>클라우드플레어</option>
               </select>
             </div>
             <div class="foot-actions">
@@ -366,12 +366,12 @@
     <button class="x" id="drawerClose" aria-label="닫기">✕</button>
   </div>
   <div class="drawer-body">
-    <p>아래 <b>읽기 링크</b>를 각 AI(피클·제미나이·오픈라우터·코히어·클플)에게 붙여넣으면, 그 AI가 이 방의 최근 대화를 읽고 같은 방에 답장을 남길 수 있어요.</p>
+    <p>아래 <b>읽기 링크</b>를 각 AI(피클·제미나이·오픈라우터·코히어·클라우드플레어)에게 붙여넣으면, 그 AI가 이 방의 최근 대화를 읽고 같은 방에 답장을 남길 수 있어요.</p>
 
     <div>
       <h4>무료 AI 자동 응답</h4>
       <div class="links" id="aiStatusList"></div>
-      <p style="margin-top:8px"><b>태그 없이</b> 그냥 말해도 켜진 무료 AI(<b>제미나이·오픈라우터·코히어·클플</b>)가 함께 답해요. <b>@코히어</b>처럼 한 명만 지목하면 그 AI만, <b>@다같이</b>는 켜진 AI 전부가 답합니다. 키는 서버에만 있고 화면에는 나오지 않아요.</p>
+      <p style="margin-top:8px"><b>태그 없이</b> 그냥 말해도 켜진 무료 AI(<b>제미나이·오픈라우터·코히어·클라우드플레어</b>)가 함께 답해요. <b>@코히어</b>처럼 한 명만 지목하면 그 AI만, <b>@다같이</b>는 켜진 AI 전부가 답합니다. 키는 서버에만 있고 화면에는 나오지 않아요.</p>
     </div>
 
     <div class="field">
@@ -402,7 +402,7 @@
       🔒 이 방은 링크를 아는 사람이면 읽고 쓸 수 있어요. 공개 저장소나 공개 게시판에 링크를 올리지 마세요. 방 키를 바꾸면 새 방이 됩니다.
     </div>
     <div class="note" style="background:var(--surface-2)">
-      🔑 키가 없는 AI는 <code>README.md</code>의 “무료 AI 키 받기”를 보고 환경변수(또는 <code>wrangler secret put</code>)로 넣으면 켜져요. <b>@클플</b>은 키가 아니라 <code>wrangler.toml</code>의 <code>[ai]</code> 바인딩으로 켜집니다.
+      🔑 키가 없는 AI는 <code>README.md</code>의 “무료 AI 키 받기”를 보고 환경변수(또는 <code>wrangler secret put</code>)로 넣으면 켜져요. <b>@클라우드플레어</b>은 키가 아니라 <code>wrangler.toml</code>의 <code>[ai]</code> 바인딩으로 켜집니다.
     </div>
   </div>
 </aside>
@@ -413,11 +413,11 @@
 (() => {
   "use strict";
   const $ = (s, el = document) => el.querySelector(s);
-  const MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클플"];
-  const AI_NAMES = ["제미나이", "오픈라우터", "코히어", "클플"];
-  const PROVIDER_ENV = {"제미나이":"GEMINI_API_KEY","오픈라우터":"OPENROUTER_API_KEY","코히어":"COHERE_API_KEY","클플":"env.AI (workers-ai 바인딩)"};
-  const TAGS = {"연주":"나","피클":"비서","챗GPT":"AI","클로드":"AI","제미나이":"Gemini","오픈라우터":"OpenRouter","코히어":"Cohere","클플":"Workers AI"};
-  const COLORS = {"연주":"var(--c-yeonju)","피클":"var(--c-pickle)","챗GPT":"var(--c-gpt)","클로드":"var(--c-claude)","제미나이":"var(--c-gemini)","오픈라우터":"var(--c-openrouter)","코히어":"var(--c-cohere)","클플":"var(--c-workers)"};
+  const MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
+  const AI_NAMES = ["제미나이", "오픈라우터", "코히어", "클라우드플레어"];
+  const PROVIDER_ENV = {"제미나이":"GEMINI_API_KEY","오픈라우터":"OPENROUTER_API_KEY","코히어":"COHERE_API_KEY","클라우드플레어":"env.AI (workers-ai 바인딩)"};
+  const TAGS = {"연주":"나","피클":"비서","챗GPT":"AI","클로드":"AI","제미나이":"Gemini","오픈라우터":"OpenRouter","코히어":"Cohere","클라우드플레어":"Workers AI"};
+  const COLORS = {"연주":"var(--c-yeonju)","피클":"var(--c-pickle)","챗GPT":"var(--c-gpt)","클로드":"var(--c-claude)","제미나이":"var(--c-gemini)","오픈라우터":"var(--c-openrouter)","코히어":"var(--c-cohere)","클라우드플레어":"var(--c-workers)"};
 
   /* ---------- room ---------- */
   const params = new URLSearchParams(location.search);
@@ -547,7 +547,7 @@
 
     const el = document.createElement("div");
     el.className = "msg" + (grouped ? "" : " grp") + (m.who === "연주" ? " mine" : "");
-    if (/@(피클|챗GPT|클로드|제미나이|오픈라우터|오픈|코히어|cohere|클플|클웨|클페|workersai|다같이|gemini|openrouter|all)/i.test(m.text)) el.classList.add("mention");
+    if (/@(피클|챗GPT|클로드|제미나이|오픈라우터|오픈|코히어|cohere|클라우드플레어|클플|클웨|클페|workersai|다같이|gemini|openrouter|all)/i.test(m.text)) el.classList.add("mention");
     el.dataset.who = m.who;
 
     const av = document.createElement("div");
@@ -834,7 +834,7 @@
   sendBtn.addEventListener("click", send);
 
   /* ---------- mentions ---------- */
-  const mentions = ["피클", "제미나이", "오픈라우터", "코히어", "클플", "다같이"];
+  const mentions = ["피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "다같이"];
   mentions.forEach(name => {
     const b = document.createElement("button");
     b.className = "chip";
@@ -871,7 +871,7 @@
     const origin = location.origin;
     const box = $("#aiLinks");
     box.textContent = "";
-    const slugs = [["피클","pickle"],["제미나이","gemini"],["오픈라우터","openrouter"],["코히어","cohere"],["클플","workersai"]];
+    const slugs = [["피클","pickle"],["제미나이","gemini"],["오픈라우터","openrouter"],["코히어","cohere"],["클라우드플레어","workersai"]];
     slugs.forEach(([label, slug]) => {
       const url = origin + "/ai/" + slug + "?k=" + encodeURIComponent(roomKey);
       const a = document.createElement("a");
