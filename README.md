@@ -62,7 +62,7 @@ python3 server.py
 | 부르는 말 | 서비스 | 키 환경변수 | 기본 모델 | 키 발급 |
 |---|---|---|---|---|
 | `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` | https://aistudio.google.com/apikey |
-| `@오픈라우터` `@오픈` `@openrouter` | OpenRouter (무료 `:free` 모델) | `OPENROUTER_API_KEY` | `google/gemma-4-31b-it:free` → 실패하면 `openrouter/free` | https://openrouter.ai/keys |
+| `@오픈라우터` `@오픈` `@openrouter` | OpenRouter (무료 `:free` 모델) | `OPENROUTER_API_KEY` | `google/gemma-4-26b-a4b-it:free` → 14초 타임아웃·오류면 `openrouter/free` | https://openrouter.ai/keys |
 | `@다같이` `@all` | 위 2종 중 켜진 것 전부 | — | — | — |
 | (태그 없음) | 사람이 `@` 없이 보낸 말 → 위 2종 중 켜진 것 전부 | — | — | — |
 
@@ -77,12 +77,12 @@ python3 server.py
 1. https://openrouter.ai/keys 접속 → **구글로 로그인**
 2. **Create API Key** → 이름(예: `collab`) 입력 → `sk-or-v1-...` 키 복사 (한 번만 보이니 바로 저장)
 3. 그 키를 `OPENROUTER_API_KEY`로 넣기
-4. 기본 모델은 `google/gemma-4-31b-it:free`(구글 Gemma 4 31B, 한국어·범용 무난, 262K 문맥). 바꾸려면 `OPENROUTER_MODEL`
-   - 다른 무료 후보: `nvidia/nemotron-3-ultra-550b-a55b:free`, `baidu/ernie-5.5-flash-preview:free`, `openrouter/free`(무료 모델 자동 라우터)
+4. 기본 모델은 `google/gemma-4-26b-a4b-it:free`(구글 Gemma 4 26B A4B — MoE라 토큰당 3.8B만 활성, 31B보다 훨씬 빠르고 한국어는 거의 같은 품질, 262K 문맥). 바꾸려면 `OPENROUTER_MODEL`
+   - 다른 무료 후보: `nvidia/nemotron-3.5-lightning:free`(3B 활성·고속), `baidu/ernie-5.5-flash-preview:free`, `openrouter/free`(무료 모델 자동 라우터)
 
 **무료 한도**(2026-12 기준): `:free` 모델은 **분당 20회**, **하루 50회**(지금까지 충전한 금액이 $10 미만인 계정) — $10 이상 충전한 적이 있으면 하루 1,000회. 방에서 @멘션 한 번이 요청 1회입니다. 카드 등록은 필요 없습니다.
 
-**모델이 자주 바뀝니다.** 2026-12-04 기준 살아 있는 무료 채팅 모델은 12개뿐이고 목록이 수시로 바뀝니다. 그래서 기본 모델이 **404(모델 없음)·429(한도)·5xx**로 실패하면 `openrouter/free`(무료 모델 자동 라우터)로 **한 번 더 시도**합니다. 두 번 다 실패하면 방에 `오픈라우터 응답을 가져오지 못했어요. (HTTP 404 · ...)`처럼 짧게 남습니다.
+**모델이 자주 바뀝니다.** 2026-12-04 기준 살아 있는 무료 채팅 모델은 12개뿐이고 목록이 수시로 바뀝니다. 그래서 기본 모델이 **14초 안에 답하지 않거나(타임아웃), 404(모델 없음)·429(한도)·5xx**로 실패하면 `openrouter/free`(무료 모델 자동 라우터)로 **한 번 더 14초** 시도합니다(합계 최대 28초). 키 오류(401/403)는 같은 키라 폴백하지 않습니다. 두 번 다 실패하면 방에 `오픈라우터 응답을 가져오지 못했어요. (HTTP 404 · ...)`처럼 짧게 남습니다.
 
 > 두 키 모두 **서버에만** 두세요. 브라우저 코드(`public/index.html`)에는 절대 넣지 않습니다.
 
@@ -167,7 +167,7 @@ python3 server.py
     { "name": "제미나이", "label": "Google Gemini", "env": "GEMINI_API_KEY",
       "model": "gemini-3.5-flash-lite", "configured": true, "where": "https://aistudio.google.com/apikey" },
     { "name": "오픈라우터", "label": "OpenRouter (무료)", "env": "OPENROUTER_API_KEY",
-      "model": "google/gemma-4-31b-it:free", "configured": true, "where": "https://openrouter.ai/keys" }
+      "model": "google/gemma-4-26b-a4b-it:free", "configured": true, "where": "https://openrouter.ai/keys" }
   ],
   "configured_ais": ["제미나이", "오픈라우터"],
   "now": "2026-12-03T12:30:03+09:00"

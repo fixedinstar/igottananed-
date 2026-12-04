@@ -14,9 +14,11 @@
  * 2026-12-04: Groq(@그록)과 GitHub Models(@깃허브)를 방에서 정리하고
  *   무료 AI 2종(제미나이·오픈라우터)만 남겼다. GitHub Models 는 2026-07-30
  *   전 고객 대상 완전 종료됐고, Groq 은 키를 쓰지 않아 자리만 차지했다.
- *   OpenRouter(:free 모델, 카드 등록 없이 무료) 기본 모델 google/gemma-4-31b-it:free
- *   → 실패하면 openrouter/free 자동 라우터로 한 번 더 시도.
- *   모델을 바꾸려면 일반 변수 OPENROUTER_MODEL 을 지정한다(예: nvidia/nemotron-3-ultra-550b-a55b:free).
+ *   OpenRouter(:free 모델, 카드 등록 없이 무료) 기본 모델 google/gemma-4-26b-a4b-it:free
+ *   → 14초 안에 답이 없거나(타임아웃) HTTP 오류면 openrouter/free 로 한 번 더(14초) 시도.
+ *   2026-12-04: 31B(30.7B dense, 응답이 느려 25초 타임아웃 빈발) → 26B A4B
+ *   (MoE, 토큰당 3.8B만 활성 → 훨씬 빠르고 한국어 품질은 거의 같음)로 교체.
+ *   모델을 바꾸려면 일반 변수 OPENROUTER_MODEL 을 지정한다(예: nvidia/nemotron-3.5-lightning:free).
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터"];
@@ -46,6 +48,9 @@ const DEFAULT_AIS = ["제미나이", "오픈라우터"];
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const SITE_URL = "https://igottanamed.fixedinstar.workers.dev";
 const SITE_TITLE = "AI Collab Room";
+// 한 모델당 기다리는 시간. 기본 14초 + 폴백 14초 = 최대 28초 안에 답이나 오류를 남긴다.
+const OPENROUTER_TIMEOUT_MS = 14000;
+const GEMINI_TIMEOUT_MS = 25000;
 
 const PROVIDERS = {
   "제미나이": {
@@ -64,9 +69,9 @@ const PROVIDERS = {
     // 대시보드에 'OpenRouter'·'OPENROUTER' 등 다른 이름으로 저장돼도 인정
     altKeyEnvs: ["OpenRouter", "OPENROUTER", "OpenRouter_API_KEY", "openrouter_api_key"],
     modelEnv: "OPENROUTER_MODEL",
-    // 2026-12-04 OpenRouter 무료 목록 기준: 구글 Gemma 4 31B(한국어·범용 무난, 262K 문맥)
-    defaultModel: "google/gemma-4-31b-it:free",
-    // 그 모델이 내려가거나 한도에 걸리면 무료 모델 자동 라우터로 한 번 더 시도
+    // 2026-12-04: Gemma 4 26B A4B(MoE, 3.8B 활성) — 한국어 안정적이면서 31B보다 빠름, 262K 문맥
+    defaultModel: "google/gemma-4-26b-a4b-it:free",
+    // 타임아웃·모델 없음·한도·과부하면 무료 모델 자동 라우터로 한 번 더 시도
     fallbackModel: "openrouter/free",
     label: "OpenRouter (무료)",
     where: "https://openrouter.ai/keys",
@@ -271,12 +276,12 @@ function cleanReply(name, text) {
   return out;
 }
 
-async function postJson(url, payload, headers) {
+async function postJson(url, payload, headers, timeoutMs = 25000) {
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(headers || {}) },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const raw = await resp.text();
   if (!resp.ok) {
@@ -300,7 +305,8 @@ async function askGemini(cfg, system, prompt) {
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
     },
-    { "x-goog-api-key": cfg.key }
+    { "x-goog-api-key": cfg.key },
+    GEMINI_TIMEOUT_MS
   );
   const cands = data.candidates || [];
   if (!cands.length) {
@@ -316,17 +322,21 @@ async function askGemini(cfg, system, prompt) {
   return text;
 }
 
-/** 다음 모델로 한 번 더 시도할 만한 실패인가 (모델 없음·한도·과부하). */
+/** 다음 모델로 한 번 더 시도할 만한 실패인가 (타임아웃·모델 없음·한도·과부하).
+ *  타임아웃은 Workers 에서 AbortError/TimeoutError("The operation was aborted due to timeout")로 온다. */
 function isRetryableModelError(err) {
   const msg = String((err && err.message) || "");
+  const name = String((err && err.name) || "");
+  if (/timeout|timed out|aborted|aborterror/i.test(name + " " + msg)) return true;
   if (/^HTTP (400|402|404|408|409|422|429|502|503|504)\b/.test(msg)) return true;
   return /응답이 비어 있어요/.test(msg);
 }
 
 /**
  * OpenRouter 무료 모델 호출.
- * 기본 모델이 내려갔거나(404) 한도·과부하(429/5xx)면 openrouter/free(무료 자동 라우터)로
- * 한 번 더 시도한다. 무료 모델 목록은 자주 바뀌므로 이 예비 경로가 방을 살려 둔다.
+ * 기본 모델이 14초 안에 답하지 않거나(타임아웃) 내려갔거나(404) 한도·과부하(429/5xx)면
+ * openrouter/free(무료 자동 라우터)로 14초 더 시도한다. 무료 모델 목록은 자주 바뀌므로
+ * 이 예비 경로가 방을 살려 둔다. 키 오류(401/403)는 같은 키로 다시 불러도 소용없어 폴백하지 않는다.
  */
 async function askOpenRouter(cfg, system, prompt) {
   const headers = {
@@ -352,7 +362,8 @@ async function askOpenRouter(cfg, system, prompt) {
           // 무료 모델은 추론(reasoning) 토큰을 먼저 쓰는 경우가 있어, 답이 비지 않도록 여유를 둔다
           max_tokens: 2048,
         },
-        headers
+        headers,
+        OPENROUTER_TIMEOUT_MS
       );
       // OpenRouter는 상태 200 으로도 error 객체를 돌려줄 때가 있다.
       if (data && data.error) {

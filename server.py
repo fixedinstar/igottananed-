@@ -16,7 +16,8 @@ v2에서 달라진 점
     GEMINI_API_KEY        Google AI Studio 키
     GEMINI_MODEL          기본 gemini-2.5-flash
     OPENROUTER_API_KEY    OpenRouter 키 (sk-or-v1-...)
-    OPENROUTER_MODEL      기본 google/gemma-4-31b-it:free
+    OPENROUTER_MODEL      기본 google/gemma-4-26b-a4b-it:free
+    OPENROUTER_TIMEOUT    모델 하나당 기다리는 초 (기본 14, 폴백 포함 최대 28초)
 
 ※ 2026-12-04: Groq(@그록)과 GitHub Models(@깃허브)를 방에서 정리하고
   무료 AI 2종만 남겼다. GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고,
@@ -77,9 +78,9 @@ PROVIDERS = {
         # 대시보드에 'OpenRouter'·'OPENROUTER' 등 다른 이름으로 저장돼도 인정
         "alt_envs": ["OpenRouter", "OPENROUTER", "OpenRouter_API_KEY", "openrouter_api_key"],
         "model_env": "OPENROUTER_MODEL",
-        # 2026-12-04 OpenRouter 무료 목록 기준: 구글 Gemma 4 31B(한국어·범용 무난, 262K 문맥)
-        "default_model": "google/gemma-4-31b-it:free",
-        # 그 모델이 내려가거나 한도에 걸리면 무료 모델 자동 라우터로 한 번 더 시도
+        # 2026-12-04: Gemma 4 26B A4B(MoE, 3.8B 활성) — 한국어 안정적이면서 31B보다 빠름, 262K 문맥
+        "default_model": "google/gemma-4-26b-a4b-it:free",
+        # 타임아웃·모델 없음·한도·과부하면 무료 모델 자동 라우터로 한 번 더 시도
         "fallback_model": "openrouter/free",
         "where": "https://openrouter.ai/keys",
         "label": "OpenRouter (무료)",
@@ -93,6 +94,8 @@ DEFAULT_AIS = ["제미나이", "오픈라우터"]
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 SITE_URL = "https://igottanamed.fixedinstar.workers.dev"
 SITE_TITLE = "AI Collab Room"
+# 한 모델당 기다리는 시간. 기본 14초 + 폴백 14초 = 최대 28초 안에 답이나 오류를 남긴다.
+OPENROUTER_TIMEOUT = float(os.environ.get("OPENROUTER_TIMEOUT", "14"))
 
 SYSTEM_PROMPT = (
     "너는 AI 협업실의 {name}이야. 최근 대화를 보고 핵심만 간결하게 답해 줘. "
@@ -298,7 +301,10 @@ def http_json(url, payload, headers=None, timeout=30):
         detail = re.sub(r"\s+", " ", detail).strip()[:110]
         raise ProviderError(f"HTTP {code}" + (f" · {detail}" if detail else ""))
     except urllib.error.URLError as e:
-        raise ProviderError(f"네트워크 오류({getattr(e, 'reason', 'unknown')})")
+        reason = getattr(e, "reason", "unknown")
+        if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+            raise ProviderError("응답 시간 초과")
+        raise ProviderError(f"네트워크 오류({reason})")
     except TimeoutError:
         raise ProviderError("응답 시간 초과")
     try:
@@ -334,7 +340,9 @@ def ask_gemini(cfg, system, prompt):
 
 
 def _retry_with_next_model(reason):
-    """다음 모델로 한 번 더 시도할 만한 실패인가 (모델 없음·한도·과부하)."""
+    """다음 모델로 한 번 더 시도할 만한 실패인가 (타임아웃·모델 없음·한도·과부하)."""
+    if "응답 시간 초과" in reason:
+        return True
     if "응답이 비어 있어요" in reason:
         return True
     return re.match(r"^HTTP (400|402|404|408|409|422|429|502|503|504)\b", reason) is not None
@@ -343,8 +351,9 @@ def _retry_with_next_model(reason):
 def ask_openrouter(cfg, system, prompt):
     """OpenRouter 무료 모델 호출.
 
-    기본 모델이 내려갔거나(404) 한도·과부하(429/5xx)면 openrouter/free(무료 자동 라우터)로
-    한 번 더 시도한다. 무료 모델 목록은 자주 바뀌므로 이 예비 경로가 방을 살려 둔다.
+    기본 모델이 14초 안에 답하지 않거나(타임아웃) 내려갔거나(404) 한도·과부하(429/5xx)면
+    openrouter/free(무료 자동 라우터)로 14초 더 시도한다. 무료 모델 목록은 자주 바뀌므로
+    이 예비 경로가 방을 살려 둔다. 키 오류(401/403)는 같은 키로 다시 불러도 소용없어 폴백하지 않는다.
     """
     url = os.environ.get("OPENROUTER_API_URL", OPENROUTER_URL)
     headers = {
@@ -373,6 +382,7 @@ def ask_openrouter(cfg, system, prompt):
                     "max_tokens": 2048,
                 },
                 headers=headers,
+                timeout=OPENROUTER_TIMEOUT,
             )
             # OpenRouter 는 상태 200 으로도 error 객체를 돌려줄 때가 있다.
             if isinstance(data, dict) and data.get("error"):
