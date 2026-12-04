@@ -16,9 +16,8 @@ binding = "ASSETS"
 binding = "ROOM_KV"
 id = "6c82b63655694652ad69dfeef483465d"
 
-# 무료 AI 3종 키는 시크릿으로 넣습니다(파일에 쓰지 마세요).
+# 무료 AI 2종 키는 시크릿으로 넣습니다(파일에 쓰지 마세요).
 #   npx wrangler secret put GEMINI_API_KEY
-#   npx wrangler secret put GROQ_API_KEY
 #   npx wrangler secret put OPENROUTER_API_KEY
 # 모델을 바꾸고 싶으면 대시보드 Settings > Variables 에서
-# GEMINI_MODEL / GROQ_MODEL / OPENROUTER_MODEL 을 일반 변수로 추가하세요.
+# GEMINI_MODEL / OPENROUTER_MODEL 을 일반 변수로 추가하세요.

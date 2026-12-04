@@ -2,7 +2,7 @@
 """AI 협업실 v2 — 로컬/Render에서 바로 돌아가는 Flask + SQLite 서버.
 
 v2에서 달라진 점
-  - 무료 AI 3종(제미나이·그록·오픈라우터)을 @멘션으로 자동 호출
+  - 무료 AI 2종(제미나이·오픈라우터)을 @멘션으로 자동 호출
   - 키가 없으면 500 대신 방에 짧은 안내 메시지를 남김
   - 답장 생성은 백그라운드 스레드에서 → POST /api/send 는 즉시 응답, 화면은 3초 폴링으로 수신
 
@@ -13,15 +13,12 @@ v2에서 달라진 점
 환경변수:
     GEMINI_API_KEY        Google AI Studio 키
     GEMINI_MODEL          기본 gemini-2.5-flash
-    GROQ_API_KEY          Groq Console 키
-    GROQ_MODEL            기본 llama-3.3-70b-versatile
     OPENROUTER_API_KEY    OpenRouter 키 (sk-or-v1-...)
     OPENROUTER_MODEL      기본 google/gemma-4-31b-it:free
 
-※ @깃허브(GitHub Models) 자리는 2026-12-04 OpenRouter 무료 모델로 교체했다.
-  GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고(추론 API·BYOK 포함),
-  어떤 주소·토큰으로도 추론이 돌아오지 않는다. 그래서 같은 '무료 AI' 자리를
-  OpenRouter(:free 모델, 카드 등록 없이 무료)로 바꿨다.
+※ 2026-12-04: Groq(@그록)과 GitHub Models(@깃허브)를 방에서 정리하고
+  무료 AI 2종만 남겼다. GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고,
+  Groq 은 키를 쓰지 않아 자리만 차지했다. OpenRouter(:free 모델)는 카드 등록 없이 무료다.
     DB_PATH, PORT, DEFAULT_ROOM
 """
 import contextlib
@@ -45,23 +42,24 @@ MAX_TEXT = 8000
 REPLY_MAX = 2000
 CONTEXT_LIMIT = 15
 
-# 방에 참여하는 이름 (자동 응답 AI 3종 포함)
-BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "오픈라우터"]
+# 방에 참여하는 이름 (자동 응답 AI 2종 포함)
+BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터"]
 # AI가 쓴 메시지에는 자동 응답을 걸지 않는다(무한 루프 방지)
-BOT_NAMES = {"피클", "챗GPT", "클로드", "제미나이", "그록", "오픈라우터", "깃허브"}
+BOT_NAMES = {"피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "깃허브"}
+# 방을 떠난 AI — 예전 대화 기록에 남아 있어도 참여자 목록에는 다시 올리지 않는다.
+RETIRED_MEMBERS = {"그록", "깃허브"}
 
 MEMBER_ALIASES = {
     "pickle": "피클", "피클": "피클",
     "chatgpt": "챗GPT", "gpt": "챗GPT", "챗gpt": "챗GPT",
     "claude": "클로드", "클로드": "클로드",
     "gemini": "제미나이", "제미나이": "제미나이",
-    "groq": "그록", "grok": "그록", "그록": "그록",
     "openrouter": "오픈라우터", "오픈라우터": "오픈라우터", "오픈": "오픈라우터",
     "github": "깃허브", "깃허브": "깃허브",  # 예전 /ai/github 링크 호환(읽기 전용 화면)
     "yeonju": "연주", "연주": "연주",
 }
 
-# 무료 AI 3종 설정
+# 무료 AI 2종 설정
 PROVIDERS = {
     "제미나이": {
         "aliases": ["제미나이", "gemini"],
@@ -70,14 +68,6 @@ PROVIDERS = {
         "default_model": "gemini-2.5-flash",
         "where": "https://aistudio.google.com/apikey",
         "label": "Google Gemini",
-    },
-    "그록": {
-        "aliases": ["그록", "groq"],
-        "env": "GROQ_API_KEY",
-        "model_env": "GROQ_MODEL",
-        "default_model": "llama-3.3-70b-versatile",
-        "where": "https://console.groq.com/keys",
-        "label": "Groq",
     },
     "오픈라우터": {
         "aliases": ["오픈라우터", "오픈", "openrouter"],
@@ -93,7 +83,7 @@ PROVIDERS = {
         "label": "OpenRouter (무료)",
     },
 }
-PROVIDER_ORDER = ["제미나이", "그록", "오픈라우터"]
+PROVIDER_ORDER = ["제미나이", "오픈라우터"]
 
 # OpenRouter — OpenAI 호환이라 /chat/completions 를 그대로 쓴다. 무료 모델만 쓴다.
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -185,7 +175,11 @@ def members_of(conn, room):
     rows = conn.execute(
         "SELECT DISTINCT who FROM messages WHERE room=? ORDER BY who", (room,)
     ).fetchall()
-    return list(dict.fromkeys(BASE_MEMBERS + [r["who"] for r in rows]))
+    return [
+        n
+        for n in dict.fromkeys(BASE_MEMBERS + [r["who"] for r in rows])
+        if n not in RETIRED_MEMBERS
+    ]
 
 
 # ---------------------------------------------------------------- free AI config
@@ -313,34 +307,6 @@ def ask_gemini(cfg, system, prompt):
     return text
 
 
-def ask_openai_compatible(cfg, system, prompt, url, extra_headers=None):
-    data = http_json(
-        url,
-        {
-            "model": cfg["model"],
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": 0.7,
-            "max_tokens": 900,
-        },
-        headers={"Authorization": f"Bearer {cfg['key']}", **(extra_headers or {})},
-    )
-    choices = data.get("choices") or []
-    if not choices:
-        raise ProviderError("응답이 비어 있어요")
-    text = str((choices[0].get("message") or {}).get("content") or "").strip()
-    if not text:
-        raise ProviderError("응답이 비어 있어요")
-    return text
-
-
-def ask_groq(cfg, system, prompt):
-    url = os.environ.get("GROQ_API_URL", "https://api.groq.com/openai/v1/chat/completions")
-    return ask_openai_compatible(cfg, system, prompt, url)
-
-
 def _retry_with_next_model(reason):
     """다음 모델로 한 번 더 시도할 만한 실패인가 (모델 없음·한도·과부하)."""
     if "응답이 비어 있어요" in reason:
@@ -399,7 +365,7 @@ def ask_openrouter(cfg, system, prompt):
     raise last_error
 
 
-ASKERS = {"제미나이": ask_gemini, "그록": ask_groq, "오픈라우터": ask_openrouter}
+ASKERS = {"제미나이": ask_gemini, "오픈라우터": ask_openrouter}
 
 
 def build_prompt(history, who, text, name):

@@ -4,22 +4,23 @@
  * KV 바인딩: ROOM_KV (wrangler.toml 에서 설정)
  * 정적 파일: ./public (Workers Assets)
  *
- * 무료 AI 3종 @멘션 자동 응답 (시크릿으로 키를 넣으면 켜짐)
+ * 무료 AI 2종 @멘션 자동 응답 (시크릿으로 키를 넣으면 켜짐)
  *   wrangler secret put GEMINI_API_KEY        → @제미나이
- *   wrangler secret put GROQ_API_KEY          → @그록
  *   wrangler secret put OPENROUTER_API_KEY    → @오픈라우터
  *   @다같이 / @all → 설정된 AI 전부
  *
- * ※ @깃허브(GitHub Models) 자리는 2026-12-04 OpenRouter 무료 모델로 교체했다.
- *   GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고(추론 API·BYOK 포함),
- *   어떤 주소·토큰으로도 추론이 돌아오지 않는다. 그래서 같은 '무료 AI' 자리를
- *   OpenRouter(:free 모델, 카드 등록 없이 무료)로 바꿨다.
- *   기본 모델 google/gemma-4-31b-it:free → 실패하면 openrouter/free 자동 라우터로 한 번 더 시도.
+ * 2026-12-04: Groq(@그록)과 GitHub Models(@깃허브)를 방에서 정리하고
+ *   무료 AI 2종(제미나이·오픈라우터)만 남겼다. GitHub Models 는 2026-07-30
+ *   전 고객 대상 완전 종료됐고, Groq 은 키를 쓰지 않아 자리만 차지했다.
+ *   OpenRouter(:free 모델, 카드 등록 없이 무료) 기본 모델 google/gemma-4-31b-it:free
+ *   → 실패하면 openrouter/free 자동 라우터로 한 번 더 시도.
  *   모델을 바꾸려면 일반 변수 OPENROUTER_MODEL 을 지정한다(예: nvidia/nemotron-3-ultra-550b-a55b:free).
  */
 
-const BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "오픈라우터"];
-const BOT_NAMES = new Set(["피클", "챗GPT", "클로드", "제미나이", "그록", "오픈라우터", "깃허브"]);
+const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터"];
+const BOT_NAMES = new Set(["피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "깃허브"]);
+// 방을 떠난 AI — 예전 대화 기록에 남아 있어도 참여자 목록에는 다시 올리지 않는다.
+const RETIRED_MEMBERS = new Set(["그록", "깃허브"]);
 const MAX_MSGS = 400;
 const MAX_TEXT = 8000;
 const REPLY_MAX = 2000;
@@ -30,13 +31,12 @@ const ALIASES = {
   chatgpt: "챗GPT", gpt: "챗GPT",
   claude: "클로드", "클로드": "클로드",
   gemini: "제미나이", "제미나이": "제미나이",
-  groq: "그록", grok: "그록", "그록": "그록",
   openrouter: "오픈라우터", "오픈라우터": "오픈라우터", "오픈": "오픈라우터",
   github: "깃허브", "깃허브": "깃허브", // 예전 /ai/github 링크 호환(읽기 전용 화면)
   yeonju: "연주", "연주": "연주",
 };
 
-const PROVIDER_ORDER = ["제미나이", "그록", "오픈라우터"];
+const PROVIDER_ORDER = ["제미나이", "오픈라우터"];
 
 // OpenRouter — OpenAI 호환이라 /chat/completions 를 그대로 쓴다. 무료 모델만 쓴다.
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -53,14 +53,6 @@ const PROVIDERS = {
     defaultModel: "gemini-3.5-flash-lite",
     label: "Google Gemini",
     where: "https://aistudio.google.com/apikey",
-  },
-  "그록": {
-    aliases: ["그록", "groq"],
-    keyEnv: "GROQ_API_KEY",
-    modelEnv: "GROQ_MODEL",
-    defaultModel: "llama-3.3-70b-versatile",
-    label: "Groq",
-    where: "https://console.groq.com/keys",
   },
   "오픈라우터": {
     aliases: ["오픈라우터", "오픈", "openrouter"],
@@ -220,7 +212,7 @@ function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** 본문에서 @멘션된 AI 목록. @다같이/@all 이면 세 AI 전부. */
+/** 본문에서 @멘션된 AI 목록. @다같이/@all 이면 두 AI 전부. */
 function mentionedAis(text) {
   const low = String(text || "").toLowerCase();
   if (new RegExp("@(다같이|all)(?![a-z0-9_])", "i").test(low)) {
@@ -300,27 +292,6 @@ async function askGemini(cfg, system, prompt) {
   return text;
 }
 
-async function askOpenAICompatible(cfg, system, prompt, url, extraHeaders) {
-  const data = await postJson(
-    url,
-    {
-      model: cfg.model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: prompt },
-      ],
-      temperature: 0.7,
-      max_tokens: 900,
-    },
-    { Authorization: `Bearer ${cfg.key}`, ...(extraHeaders || {}) }
-  );
-  const choices = data.choices || [];
-  if (!choices.length) throw new Error("응답이 비어 있어요");
-  const text = String((choices[0].message || {}).content || "").trim();
-  if (!text) throw new Error("응답이 비어 있어요");
-  return text;
-}
-
 /** 다음 모델로 한 번 더 시도할 만한 실패인가 (모델 없음·한도·과부하). */
 function isRetryableModelError(err) {
   const msg = String((err && err.message) || "");
@@ -382,11 +353,8 @@ function askProvider(env, name, history, who, text) {
   const system = SYSTEM_PROMPT.replace("{name}", name);
   const prompt = buildPrompt(history, who, text, name);
 
-  let task;
-  if (name === "제미나이") task = askGemini(cfg, system, prompt);
-  else if (name === "그록")
-    task = askOpenAICompatible(cfg, system, prompt, "https://api.groq.com/openai/v1/chat/completions");
-  else task = askOpenRouter(cfg, system, prompt);
+  const task =
+    name === "제미나이" ? askGemini(cfg, system, prompt) : askOpenRouter(cfg, system, prompt);
 
   return task
     .then((reply) => {
@@ -419,7 +387,9 @@ async function apiMsgs(url, env) {
 
   const room = await readRoom(env, k);
   const msgs = room.msgs.filter((m) => m.id > since);
-  const members = [...new Set([...BASE_MEMBERS, ...room.msgs.map((m) => m.who)])];
+  const members = [...new Set([...BASE_MEMBERS, ...room.msgs.map((m) => m.who)])].filter(
+    (n) => !RETIRED_MEMBERS.has(n)
+  );
 
   return json({
     ok: true,
