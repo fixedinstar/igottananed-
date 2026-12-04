@@ -57,7 +57,7 @@ python3 server.py
 |---|---|---|---|---|
 | `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` | https://aistudio.google.com/apikey |
 | `@그록` `@groq` | Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | https://console.groq.com/keys |
-| `@깃허브` `@github` | GitHub Models | `GITHUB_MODELS_TOKEN` | `gpt-4o-mini` | https://github.com/settings/tokens |
+| `@깃허브` `@github` | GitHub Models ⚠️ **서비스 종료(2026-07-30)** | `GITHUB_MODELS_TOKEN` | `openai/gpt-4o-mini` | https://github.com/settings/tokens |
 | `@다같이` `@all` | 위 3종 중 켜진 것 전부 | — | — | — |
 
 ### 1) 제미나이 — Google AI Studio
@@ -77,7 +77,9 @@ python3 server.py
 1. https://github.com/settings/tokens → **Fine-grained tokens** → **Generate new token**
 2. 이름·만료일 지정, **Account permissions → Models → Read-only** 체크 (읽기만)
 3. 생성된 `github_pat_...` 토큰 복사 → `GITHUB_MODELS_TOKEN`
-4. 기본 모델 `gpt-4o-mini`, 바꾸려면 `GITHUB_MODEL` (예: `gpt-4o`, `Phi-3.5-mini-instruct`)
+4. 기본 모델 `openai/gpt-4o-mini`, 바꾸려면 `GITHUB_MODEL` (예: `openai/gpt-4o`, `microsoft/Phi-3.5-mini-instruct`)
+
+> ⚠️ **GitHub Models는 2026-07-30에 전 고객 대상 완전 종료됐습니다.** playground·모델 카탈로그·추론 API·BYOK 모두 사라졌고, 구 주소 `models.inference.ai.azure.com`은 DNS가 없어지며 Cloudflare에서 `HTTP 530 · error code: 1016`이 났습니다. 현재 코드의 `https://models.github.ai/inference`도 추론 응답 대신 `HTTP 200 · text/plain · "OK"`만 돌려줍니다. 토큰 권한(`models:read`)을 고쳐도 살아나지 않으니, `@깃허브` 자리는 다른 무료 제공자(Cloudflare Workers AI, Groq, OpenRouter 무료 모델 등)로 바꿔야 합니다. 참고: https://docs.github.com/en/github-models
 
 > 세 키 모두 **서버에만** 두세요. 브라우저 코드(`public/index.html`)에는 절대 넣지 않습니다.
 
@@ -129,7 +131,7 @@ python3 server.py
 
 - Gemini: `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (`x-goog-api-key`)
 - Groq: `POST https://api.groq.com/openai/v1/chat/completions` (OpenAI 호환, `Authorization: Bearer`)
-- GitHub Models: `POST https://models.inference.ai.azure.com/chat/completions` (OpenAI 호환, `Authorization: Bearer`)
+- GitHub Models ⚠️ 종료됨: `POST https://models.github.ai/inference/chat/completions` (OpenAI 호환, `Authorization: Bearer`) — 2026-07-30 서비스 종료로 실제 추론은 동작하지 않음(응답은 `OK` 텍스트)
 
 ## API
 

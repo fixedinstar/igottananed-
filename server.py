@@ -16,7 +16,12 @@ v2에서 달라진 점
     GROQ_API_KEY          Groq Console 키
     GROQ_MODEL            기본 llama-3.3-70b-versatile
     GITHUB_MODELS_TOKEN   GitHub PAT (models:read)
-    GITHUB_MODEL          기본 gpt-4o-mini
+    GITHUB_MODEL          기본 openai/gpt-4o-mini
+
+※ GitHub Models 서비스 종료(2026-07-30): playground·모델 카탈로그·추론 API·BYOK 가 전 고객
+  대상 완전 종료됐다. 구 주소 models.inference.ai.azure.com 은 DNS 가 사라졌고,
+  models.github.ai/inference 도 추론 대신 "OK"(text/plain)만 돌려준다. @깃허브를 살리려면
+  다른 무료 제공자(Cloudflare Workers AI, Groq 등)로 교체해야 한다.
     DB_PATH, PORT, DEFAULT_ROOM
 """
 import contextlib
@@ -77,7 +82,8 @@ PROVIDERS = {
         "aliases": ["깃허브", "github"],
         "env": "GITHUB_MODELS_TOKEN",
         "model_env": "GITHUB_MODEL",
-        "default_model": "gpt-4o-mini",
+        # GitHub Models REST API 는 publisher/model 형식을 쓴다.
+        "default_model": "openai/gpt-4o-mini",
         "where": "https://github.com/settings/tokens",
         "label": "GitHub Models",
     },
@@ -315,8 +321,9 @@ def ask_groq(cfg, system, prompt):
 
 
 def ask_github(cfg, system, prompt):
+    # 2026-07-30 GitHub Models 종료 이후로는 이 주소도 추론을 제공하지 않는다("OK" 응답).
     url = os.environ.get(
-        "GITHUB_MODELS_ENDPOINT", "https://models.inference.ai.azure.com/chat/completions"
+        "GITHUB_MODELS_ENDPOINT", "https://models.github.ai/inference/chat/completions"
     )
     return ask_openai_compatible(cfg, system, prompt, url)
 

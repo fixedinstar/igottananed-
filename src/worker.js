@@ -7,8 +7,13 @@
  * 무료 AI 3종 @멘션 자동 응답 (시크릿으로 키를 넣으면 켜짐)
  *   wrangler secret put GEMINI_API_KEY        → @제미나이
  *   wrangler secret put GROQ_API_KEY          → @그록
- *   wrangler secret put GITHUB_MODELS_TOKEN   → @깃허브
+ *   wrangler secret put GITHUB_MODELS_TOKEN   → @깃허브 (※ 아래 GitHub Models 종료 안내 참고)
  *   @다같이 / @all → 설정된 AI 전부
+ *
+ * ※ GitHub Models 서비스 종료: 2026-07-30 부로 GitHub Models(playground·모델 카탈로그·
+ *   추론 API·BYOK)가 전 고객 대상 완전 종료됐다. 구 주소 models.inference.ai.azure.com 은
+ *   DNS 가 사라졌고, models.github.ai/inference 도 추론 응답 대신 "OK"(text/plain)만 돌려준다.
+ *   @깃허브를 되살리려면 다른 무료 제공자로 교체해야 한다(Cloudflare Workers AI, Groq 등).
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "그록", "깃허브"];
@@ -53,7 +58,7 @@ const PROVIDERS = {
     aliases: ["깃허브", "github"],
     keyEnv: "GITHUB_MODELS_TOKEN",
     modelEnv: "GITHUB_MODEL",
-    defaultModel: "gpt-4o-mini",
+    defaultModel: "openai/gpt-4o-mini", // GitHub Models REST API 는 publisher/model 형식
     label: "GitHub Models",
     where: "https://github.com/settings/tokens",
   },
@@ -318,7 +323,8 @@ function askProvider(env, name, history, who, text) {
       cfg,
       system,
       prompt,
-      "https://models.inference.ai.azure.com/chat/completions"
+      // 2026-07-30 GitHub Models 종료 이후로는 이 주소도 추론을 제공하지 않는다("OK" 응답).
+      "https://models.github.ai/inference/chat/completions"
     );
 
   return task
