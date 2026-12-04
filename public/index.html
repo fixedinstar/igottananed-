@@ -725,7 +725,9 @@
       const len = input.value.length;
       const shrank = len < lastLen;
       lastLen = len;
-      if (force || !len || shrank){ measureGrow(); return; }
+      // 줄었을 때·비웠을 때·명시적 요청일 때만 height:auto로 다시 잰다(조합 중에는 하지 않는다)
+      if (force || (!composing && (shrank || !len))){ measureGrow(); return; }
+      // 늘어난 경우·조합 중에는 이미 넘칠 때만 키운다
       if (input.scrollHeight > input.offsetHeight + 1){
         input.style.height = Math.min(input.scrollHeight, max) + "px";
       }
@@ -743,10 +745,10 @@
     autoGrow(true);
     updateCount();
   });
+  // 조합 이벤트를 놓쳐도 상태가 갇히지 않게
+  input.addEventListener("blur", () => { composing = false; });
   input.addEventListener("input", () => {
     updateCount();
-    // 한글 자모 조합 중에는 높이를 건드리지 않는다(조합 끝에 한 번만 잰다)
-    if (composing) return;
     autoGrow();
   });
   input.addEventListener("keydown", e => {
