@@ -8,6 +8,12 @@ workers_dev = true
 directory = "./public"
 binding = "ASSETS"
 
+# Cloudflare Workers AI (@클플) — 시크릿이 아니라 바인딩으로 켜집니다.
+# 무료 플랜에 하루 뉴런 한도가 있고, 키 발급 없이 바로 부를 수 있습니다.
+# 모델을 바꾸려면 WORKERS_AI_MODEL 일반 변수를 지정하세요(기본 @cf/meta/llama-3.3-70b-instruct-fp8-fast).
+[ai]
+binding = "AI"
+
 # KV 저장소: 아래 id를 본인 것으로 바꿔 주세요.
 #   1) npx wrangler login
 #   2) npx wrangler kv namespace create ROOM_KV
@@ -16,8 +22,9 @@ binding = "ASSETS"
 binding = "ROOM_KV"
 id = "6c82b63655694652ad69dfeef483465d"
 
-# 무료 AI 2종 키는 시크릿으로 넣습니다(파일에 쓰지 마세요).
+# 무료 AI 키는 시크릿으로 넣습니다(파일에 쓰지 마세요).
 #   npx wrangler secret put GEMINI_API_KEY
 #   npx wrangler secret put OPENROUTER_API_KEY
+#   npx wrangler secret put COHERE_API_KEY
 # 모델을 바꾸고 싶으면 대시보드 Settings > Variables 에서
-# GEMINI_MODEL / OPENROUTER_MODEL 을 일반 변수로 추가하세요.
+# GEMINI_MODEL / OPENROUTER_MODEL / COHERE_MODEL / WORKERS_AI_MODEL 을 일반 변수로 추가하세요.

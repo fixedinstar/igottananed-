@@ -2,8 +2,8 @@
 """AI 협업실 v2 — 로컬/Render에서 바로 돌아가는 Flask + SQLite 서버.
 
 v2에서 달라진 점
-  - 무료 AI 2종(제미나이·오픈라우터)을 @멘션으로 자동 호출
-  - 2026-12-04: @태그 없이 말해도 제미나이·오픈라우터가 함께 답함(태그를 풀어 달라는 요청)
+  - 무료 AI 4종(제미나이·오픈라우터·코히어·클플)을 @멘션으로 자동 호출
+  - 2026-12-04: @태그 없이 말해도 켜진 무료 AI가 함께 답함(태그를 풀어 달라는 요청)
     @멘션이 하나라도 있으면 예전처럼 지목된 AI만 답하고, AI가 쓴 메시지는 부르지 않는다
   - 키가 없으면 500 대신 방에 짧은 안내 메시지를 남김
   - 답장 생성은 백그라운드 스레드에서 → POST /api/send 는 즉시 응답, 화면은 3초 폴링으로 수신
@@ -18,10 +18,15 @@ v2에서 달라진 점
     OPENROUTER_API_KEY    OpenRouter 키 (sk-or-v1-...)
     OPENROUTER_MODEL      기본 google/gemma-4-26b-a4b-it:free
     OPENROUTER_TIMEOUT    모델 하나당 기다리는 초 (기본 14, 폴백 포함 최대 28초)
+    COHERE_API_KEY        Cohere Trial 키 (월 1,000회 무료)
+    COHERE_MODEL          기본 command-a-03-2025
+
+※ @클플(Cloudflare Workers AI)은 시크릿이 아니라 Cloudflare Worker 의 [ai] 바인딩(env.AI)으로만
+  켜집니다. 이 Flask 서버에는 바인딩이 없어 항상 '바인딩 없음' 안내를 남깁니다.
 
 ※ 2026-12-04: Groq(@그록)과 GitHub Models(@깃허브)를 방에서 정리하고
-  무료 AI 2종만 남겼다. GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고,
-  Groq 은 키를 쓰지 않아 자리만 차지했다. OpenRouter(:free 모델)는 카드 등록 없이 무료다.
+  무료 AI 2종만 남겼던 것을, 같은 날 Cohere(@코히어)와 Cloudflare Workers AI(@클플)를 더해 4종으로 늘렸다.
+  GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고, Groq 은 키를 쓰지 않아 자리만 차지했다.
     DB_PATH, PORT, DEFAULT_ROOM
 """
 import contextlib
@@ -45,10 +50,10 @@ MAX_TEXT = 8000
 REPLY_MAX = 2000
 CONTEXT_LIMIT = 15
 
-# 방에 참여하는 이름 (자동 응답 AI 2종 포함)
-BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터"]
+# 방에 참여하는 이름 (자동 응답 AI 4종 포함)
+BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클플"]
 # AI가 쓴 메시지에는 자동 응답을 걸지 않는다(무한 루프 방지)
-BOT_NAMES = {"피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "깃허브", "그록"}
+BOT_NAMES = {"피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클플", "깃허브", "그록"}
 # 방을 떠난 AI — 예전 대화 기록에 남아 있어도 참여자 목록에는 다시 올리지 않는다.
 RETIRED_MEMBERS = {"그록", "깃허브"}
 
@@ -58,11 +63,15 @@ MEMBER_ALIASES = {
     "claude": "클로드", "클로드": "클로드",
     "gemini": "제미나이", "제미나이": "제미나이",
     "openrouter": "오픈라우터", "오픈라우터": "오픈라우터", "오픈": "오픈라우터",
+    "cohere": "코히어", "코히어": "코히어",
+    "workersai": "클플", "workers-ai": "클플", "클플": "클플", "클웨": "클플", "클페": "클플",
     "github": "깃허브", "깃허브": "깃허브",  # 예전 /ai/github 링크 호환(읽기 전용 화면)
     "yeonju": "연주", "연주": "연주",
 }
 
-# 무료 AI 2종 설정
+# 무료 AI 4종 설정
+#   @클플(Cloudflare Workers AI)은 시크릿이 아니라 Worker 의 [ai] 바인딩(env.AI)으로 켜진다.
+#   이 Flask 서버에는 바인딩이 없어 항상 '바인딩 없음' 안내를 남긴다(binding 키로 구분).
 PROVIDERS = {
     "제미나이": {
         "aliases": ["제미나이", "gemini"],
@@ -85,17 +94,44 @@ PROVIDERS = {
         "where": "https://openrouter.ai/keys",
         "label": "OpenRouter (무료)",
     },
+    "코히어": {
+        "aliases": ["코히어", "cohere"],
+        "env": "COHERE_API_KEY",
+        # 대시보드에 'Cohere'·'COHERE' 등 다른 이름으로 저장되어도 인정
+        "alt_envs": ["Cohere", "COHERE", "Cohere_API_KEY", "cohere_api_key"],
+        "model_env": "COHERE_MODEL",
+        # Trial 키로도 쓸 수 있는 Command A(256K 문맥). 최신 Command A+는 COHERE_MODEL 로 바꾼다.
+        "default_model": "command-a-03-2025",
+        # 404·429·5xx·타임아웃이면 가벼운 Command R7B 로 한 번 더
+        "fallback_model": "command-r7b-12-2024",
+        "where": "https://dashboard.cohere.com/api-keys",
+        "label": "Cohere Command A",
+    },
+    "클플": {
+        "aliases": ["클플", "클웨", "클페", "workersai", "workers-ai", "cloudflare"],
+        # Flask 에는 바인딩이 없다 — Worker 에서만 env.AI 로 켜지는 AI.
+        "binding": "AI",
+        "env": "env.AI",
+        "model_env": "WORKERS_AI_MODEL",
+        "default_model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "where": "https://dash.cloudflare.com/?to=/:account/workers-ai",
+        "label": "Cloudflare Workers AI",
+    },
 }
-PROVIDER_ORDER = ["제미나이", "오픈라우터"]
+PROVIDER_ORDER = ["제미나이", "오픈라우터", "코히어", "클플"]
 # @멘션이 하나도 없는 사람 메시지에 자동으로 답하는 AI (2026-12-04 "태그 풀어줘")
-DEFAULT_AIS = ["제미나이", "오픈라우터"]
+# 이 중 실제로 켜진 AI만 답한다 — 꺼진 AI는 태그 없는 호출에서 조용히 건너뛴다.
+DEFAULT_AIS = ["제미나이", "오픈라우터", "코히어", "클플"]
 
 # OpenRouter — OpenAI 호환이라 /chat/completions 를 그대로 쓴다. 무료 모델만 쓴다.
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Cohere v2 Chat — Authorization: Bearer <trial key>, 본문 message.content[{type:"text",text}]
+COHERE_URL = os.environ.get("COHERE_API_URL", "https://api.cohere.com/v2/chat")
 SITE_URL = "https://igottanamed.fixedinstar.workers.dev"
 SITE_TITLE = "AI Collab Room"
 # 한 모델당 기다리는 시간. 기본 14초 + 폴백 14초 = 최대 28초 안에 답이나 오류를 남긴다.
 OPENROUTER_TIMEOUT = float(os.environ.get("OPENROUTER_TIMEOUT", "14"))
+COHERE_TIMEOUT = float(os.environ.get("COHERE_TIMEOUT", "18"))
 
 SYSTEM_PROMPT = (
     "너는 AI 협업실의 {name}이야. 최근 대화를 보고 핵심만 간결하게 답해 줘. "
@@ -195,6 +231,9 @@ def provider_config(name):
     p = PROVIDERS.get(name)
     if not p:
         return None
+    # 바인딩으로 켜지는 AI(Cloudflare Workers AI)는 이 Flask 서버에서 항상 꺼짐
+    if p.get("binding"):
+        return None
     key = (os.environ.get(p["env"]) or "").strip()
     if not key:
         for alt in p.get("alt_envs") or []:
@@ -211,6 +250,14 @@ def provider_config(name):
         "label": p["label"],
         "fallback": p.get("fallback_model") or "",
     }
+
+
+def missing_note(name):
+    """키(또는 바인딩)가 없을 때 방에 남기는 한 줄."""
+    p = PROVIDERS[name]
+    if p.get("binding"):
+        return f"아직 Cloudflare Workers AI 바인딩({p['binding']})이 없어 답장할 수 없어요."
+    return f"아직 {p['env']}가 설정되지 않아 답장할 수 없어요."
 
 
 def configured_ais():
@@ -403,7 +450,64 @@ def ask_openrouter(cfg, system, prompt):
     raise last_error
 
 
-ASKERS = {"제미나이": ask_gemini, "오픈라우터": ask_openrouter}
+def cohere_text(data):
+    """Cohere v2 Chat 응답에서 텍스트만 꺼낸다. (message.content 는 문자열 또는 [{type:'text',text}])"""
+    msg = (data or {}).get("message") or {}
+    content = msg.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "".join(
+            str(b.get("text") or "") if isinstance(b, dict) else str(b) for b in content
+        ).strip()
+    return ""
+
+
+def ask_cohere(cfg, system, prompt):
+    """Cohere v2 Chat 호출.
+
+    기본 모델(Command A)이 404(모델 없음)·429(한도)·5xx·타임아웃이면 Command R7B 로 한 번 더
+    시도한다. 키 오류(401/403)는 같은 키로 다시 불러도 소용없어 폴백하지 않는다.
+    """
+    models = [cfg["model"]]
+    fallback = cfg.get("fallback") or ""
+    if fallback and fallback != cfg["model"]:
+        models.append(fallback)
+
+    last_error = None
+    for i, model in enumerate(models):
+        try:
+            data = http_json(
+                COHERE_URL,
+                {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.7,
+                    "max_tokens": 2048,
+                },
+                headers={"Authorization": f"Bearer {cfg['key']}", "X-Client-Name": SITE_TITLE},
+                timeout=COHERE_TIMEOUT,
+            )
+            if isinstance(data, dict) and data.get("error"):
+                err = data["error"]
+                detail = re.sub(r"\s+", " ", str(err.get("message") or err)).strip()[:80]
+                raise ProviderError(f"HTTP 500 · {detail}" if detail else "HTTP 500")
+            text = cohere_text(data)
+            if not text:
+                why = (data or {}).get("finish_reason") or "no-content"
+                raise ProviderError(f"응답이 비어 있어요({why})")
+            return text
+        except ProviderError as e:
+            last_error = e
+            if i + 1 >= len(models) or not _retry_with_next_model(e.reason):
+                break
+    raise last_error
+
+
+ASKERS = {"제미나이": ask_gemini, "오픈라우터": ask_openrouter, "코히어": ask_cohere}
 
 
 def build_prompt(history, who, text, name):
@@ -431,7 +535,7 @@ def reply_in_background(room, who, text, names, history):
     for name in names:
         cfg = provider_config(name)
         if not cfg:
-            save_message(room, name, f"아직 {PROVIDERS[name]['env']}가 설정되지 않아 답장할 수 없어요.")
+            save_message(room, name, missing_note(name))
             continue
         system = SYSTEM_PROMPT.format(name=name)
         prompt = build_prompt(history, who, text, name)
@@ -538,7 +642,7 @@ def api_send():
                 save_message(
                     room,
                     name,
-                    f"아직 {PROVIDERS[name]['env']}가 설정되지 않아 답장할 수 없어요.",
+                    missing_note(name),
                 )
             )
 
@@ -683,6 +787,7 @@ def health():
         ok=True,
         now=now_iso(),
         version="2",
+        known_ais=list(PROVIDER_ORDER),
         configured_ais=configured_ais(),
     )
 

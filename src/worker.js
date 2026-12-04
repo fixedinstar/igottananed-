@@ -4,10 +4,18 @@
  * KV 바인딩: ROOM_KV (wrangler.toml 에서 설정)
  * 정적 파일: ./public (Workers Assets)
  *
- * 무료 AI 2종 @멘션 자동 응답 (시크릿으로 키를 넣으면 켜짐)
+ * 무료 AI 4종 @멘션 자동 응답 (시크릿으로 키를 넣으면 켜짐)
  *   wrangler secret put GEMINI_API_KEY        → @제미나이
  *   wrangler secret put OPENROUTER_API_KEY    → @오픈라우터
+ *   wrangler secret put COHERE_API_KEY        → @코히어 (Cohere Trial 키, 월 1,000회 무료)
+ *   wrangler.toml [ai] binding = "AI"          → @클플 (Cloudflare Workers AI, 바인딩만 있으면 켜짐)
  *   @다같이 / @all → 설정된 AI 전부
+ *
+ * 2026-12-04: Cohere(@코히어)와 Cloudflare Workers AI(@클플)를 방에 추가했다.
+ *   Cohere 는 v2 Chat API(POST https://api.cohere.com/v2/chat, Authorization: Bearer).
+ *   기본 모델 command-a-03-2025(Trial 20회/분) → 404/429/5xx/타임아웃이면 command-r7b-12-2024 로 한 번 더.
+ *   Workers AI 는 시크릿이 아니라 wrangler [ai] 바인딩(env.AI)으로 켜진다.
+ *   기본 모델 @cf/meta/llama-3.3-70b-instruct-fp8-fast, 응답은 {response:"..."} 또는 choices[0].message.content.
  *
  * 2026-12-04: @태그 없이 말해도 제미나이·오픈라우터가 함께 답한다(태그를 풀어 달라는 요청).
  *   @멘션이 하나라도 있으면 예전처럼 지목된 AI만 답하고, AI가 쓴 메시지는 부르지 않는다.
@@ -21,8 +29,10 @@
  *   모델을 바꾸려면 일반 변수 OPENROUTER_MODEL 을 지정한다(예: nvidia/nemotron-3.5-lightning:free).
  */
 
-const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터"];
-const BOT_NAMES = new Set(["피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "깃허브", "그록"]);
+const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클플"];
+const BOT_NAMES = new Set([
+  "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클플", "깃허브", "그록",
+]);
 // 방을 떠난 AI — 예전 대화 기록에 남아 있어도 참여자 목록에는 다시 올리지 않는다.
 const RETIRED_MEMBERS = new Set(["그록", "깃허브"]);
 const MAX_MSGS = 400;
@@ -36,21 +46,30 @@ const ALIASES = {
   claude: "클로드", "클로드": "클로드",
   gemini: "제미나이", "제미나이": "제미나이",
   openrouter: "오픈라우터", "오픈라우터": "오픈라우터", "오픈": "오픈라우터",
+  cohere: "코히어", "코히어": "코히어",
+  workersai: "클플", "workers-ai": "클플", "클플": "클플", "클웨": "클플", "클페": "클플",
   github: "깃허브", "깃허브": "깃허브", // 예전 /ai/github 링크 호환(읽기 전용 화면)
   yeonju: "연주", "연주": "연주",
 };
 
-const PROVIDER_ORDER = ["제미나이", "오픈라우터"];
+const PROVIDER_ORDER = ["제미나이", "오픈라우터", "코히어", "클플"];
 // @멘션이 하나도 없는 사람 메시지에 자동으로 답하는 AI (2026-12-04 "태그 풀어줘")
-const DEFAULT_AIS = ["제미나이", "오픈라우터"];
+// 이 중 실제로 켜진(키·바인딩이 있는) AI만 답한다 — 꺼진 AI는 태그 없는 호출에서 조용히 건너뛴다.
+const DEFAULT_AIS = ["제미나이", "오픈라우터", "코히어", "클플"];
 
 // OpenRouter — OpenAI 호환이라 /chat/completions 를 그대로 쓴다. 무료 모델만 쓴다.
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+// Cohere v2 Chat — Authorization: Bearer <trial key>. 응답 본문: message.content[{type:"text",text}].
+const COHERE_CHAT_URL = "https://api.cohere.com/v2/chat";
 const SITE_URL = "https://igottanamed.fixedinstar.workers.dev";
 const SITE_TITLE = "AI Collab Room";
 // 한 모델당 기다리는 시간. 기본 14초 + 폴백 14초 = 최대 28초 안에 답이나 오류를 남긴다.
 const OPENROUTER_TIMEOUT_MS = 14000;
 const GEMINI_TIMEOUT_MS = 25000;
+const COHERE_TIMEOUT_MS = 18000;
+// Workers AI 는 AbortSignal 을 받지 않아 Promise.race 로 시간을 끊는다.
+const WORKERS_AI_TIMEOUT_MS = 20000;
+const WORKERS_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 const PROVIDERS = {
   "제미나이": {
@@ -76,6 +95,29 @@ const PROVIDERS = {
     label: "OpenRouter (무료)",
     where: "https://openrouter.ai/keys",
   },
+  "코히어": {
+    aliases: ["코히어", "cohere"],
+    keyEnv: "COHERE_API_KEY",
+    // 대시보드에 'Cohere'·'COHERE' 이름으로 저장해도 인정
+    altKeyEnvs: ["Cohere", "COHERE", "Cohere_API_KEY", "cohere_api_key"],
+    modelEnv: "COHERE_MODEL",
+    // Trial 키로도 20회/분 · 월 1,000회 부를 수 있는 Command A(256K 문맥).
+    // 더 새 모델(Command A+ command-a-plus-05-2026)도 Trial 지원 — COHERE_MODEL 로 바꾼다.
+    defaultModel: "command-a-03-2025",
+    // 404(모델 없음)·429(한도)·5xx·타임아웃이면 가벼운 R7B 로 한 번 더
+    fallbackModel: "command-r7b-12-2024",
+    label: "Cohere Command A",
+    where: "https://dashboard.cohere.com/api-keys",
+  },
+  "클플": {
+    aliases: ["클플", "클웨", "클페", "workersai", "workers-ai", "cloudflare"],
+    // 시크릿이 아니라 wrangler [ai] 바인딩으로 켜진다. env.AI 가 있으면 설정된 것.
+    binding: "AI",
+    modelEnv: "WORKERS_AI_MODEL",
+    defaultModel: WORKERS_AI_MODEL,
+    label: "Cloudflare Workers AI",
+    where: "https://dash.cloudflare.com/?to=/:account/workers-ai",
+  },
 };
 
 const SYSTEM_PROMPT =
@@ -95,7 +137,13 @@ export default {
       if (path === "/api/status" && request.method === "GET") return await apiStatus(url, env);
       if (path === "/api/send" && request.method === "POST") return await apiSend(request, env, ctx);
       if (path === "/health") {
-        return json({ ok: true, now: nowIso(), version: "2", configured_ais: configuredAis(env) });
+        return json({
+          ok: true,
+          now: nowIso(),
+          version: "2",
+          known_ais: PROVIDER_ORDER.slice(),
+          configured_ais: configuredAis(env),
+        });
       }
       if (path.startsWith("/ai/") && request.method === "GET") return await aiView(url, env, path.slice(4));
     } catch (err) {
@@ -186,6 +234,13 @@ async function appendMessages(env, k, entries) {
 function providerConfig(env, name) {
   const p = PROVIDERS[name];
   if (!p) return null;
+  const model = String(env[p.modelEnv] || "").trim() || p.defaultModel;
+  // 바인딩으로 켜지는 AI(Cloudflare Workers AI) — env.AI 가 없으면 꺼진 것으로 본다.
+  if (p.binding) {
+    const binding = env[p.binding];
+    if (!binding || typeof binding.run !== "function") return null;
+    return { name: name, key: "", model: model, label: p.label, fallback: "", ai: binding };
+  }
   let key = String(env[p.keyEnv] || "").trim();
   if (!key && Array.isArray(p.altKeyEnvs)) {
     for (const alt of p.altKeyEnvs) {
@@ -194,7 +249,6 @@ function providerConfig(env, name) {
     }
   }
   if (!key) return null;
-  const model = String(env[p.modelEnv] || "").trim() || p.defaultModel;
   return { name: name, key: key, model: model, label: p.label, fallback: p.fallbackModel || "" };
 }
 
@@ -209,7 +263,7 @@ function aiOverview(env) {
     return {
       name: name,
       label: p.label,
-      env: p.keyEnv,
+      env: p.binding ? `env.${p.binding} (wrangler [ai] 바인딩)` : p.keyEnv,
       model: cfg ? cfg.model : p.defaultModel,
       configured: !!cfg,
       where: p.where,
@@ -259,6 +313,10 @@ function respondersFor(who, text) {
 
 /* ------------------------------------------------ AI 호출 */
 function noteFor(name) {
+  const p = PROVIDERS[name];
+  if (p && p.binding) {
+    return `아직 Cloudflare Workers AI 바인딩(${p.binding})이 없어 답장할 수 없어요.`;
+  }
   return `아직 ${PROVIDERS[name].keyEnv}가 설정되지 않아 답장할 수 없어요.`;
 }
 
@@ -386,14 +444,137 @@ async function askOpenRouter(cfg, system, prompt) {
   throw lastErr;
 }
 
+/** Cohere v2 Chat 응답에서 텍스트만 꺼낸다. (message.content 는 문자열 또는 [{type:"text",text}]) */
+function cohereText(data) {
+  const msg = (data && data.message) || {};
+  const content = msg.content;
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((b) => (typeof b === "string" ? b : String((b && b.text) || "")))
+      .join("")
+      .trim();
+  }
+  return "";
+}
+
+/**
+ * Cohere v2 Chat 호출.
+ * 기본 모델(Command A)이 404(모델 없음)·429(한도)·5xx·타임아웃이면 Command R7B 로 한 번 더 시도한다.
+ * 키 오류(401/403)는 같은 키로 다시 불러도 소용없어 폴백하지 않는다.
+ */
+async function askCohere(cfg, system, prompt) {
+  const models = [cfg.model];
+  if (cfg.fallback && cfg.fallback !== cfg.model) models.push(cfg.fallback);
+
+  let lastErr = null;
+  for (let i = 0; i < models.length; i++) {
+    try {
+      const data = await postJson(
+        COHERE_CHAT_URL,
+        {
+          model: models[i],
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: prompt },
+          ],
+          temperature: 0.7,
+          max_tokens: 2048,
+        },
+        { Authorization: `Bearer ${cfg.key}`, "X-Client-Name": SITE_TITLE },
+        COHERE_TIMEOUT_MS
+      );
+      if (data && data.error) {
+        const detail = String(data.error.message || data.error || "오류").replace(/\s+/g, " ").trim().slice(0, 80);
+        throw new Error(`HTTP 500 · ${detail}`);
+      }
+      const text = cohereText(data);
+      if (!text) {
+        const why = (data && data.finish_reason) || "no-content";
+        throw new Error(`응답이 비어 있어요(${why})`);
+      }
+      return text;
+    } catch (err) {
+      lastErr = err;
+      if (i + 1 >= models.length || !isRetryableModelError(err)) break;
+    }
+  }
+  throw lastErr;
+}
+
+/** Workers AI 응답({response} 든 OpenAI 호환 choices 든)에서 텍스트만 꺼낸다. */
+function workersAiText(data) {
+  if (!data) return "";
+  if (typeof data === "string") return data.trim();
+  if (typeof data.response === "string") return data.response.trim();
+  const choices = data.choices || [];
+  if (choices.length) return String((choices[0].message || {}).content || "").trim();
+  return "";
+}
+
+/** env.AI.run 은 AbortSignal 을 받지 않으므로 Promise.race 로 기다리는 시간을 끊는다. */
+function withTimeout(promise, ms) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error("응답 시간 초과");
+      err.name = "TimeoutError";
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).then(
+    (v) => {
+      clearTimeout(timer);
+      return v;
+    },
+    (e) => {
+      clearTimeout(timer);
+      throw e;
+    }
+  );
+}
+
+/**
+ * Cloudflare Workers AI 호출 (바인딩 env.AI).
+ * 무료 플랜에 하루 뉴런 한도가 있고, 별도 키가 필요 없다. 모델은 WORKERS_AI_MODEL 로 바꾼다.
+ */
+async function askWorkersAI(cfg, system, prompt) {
+  if (!cfg.ai) throw new Error("AI 바인딩이 없어요");
+  const data = await withTimeout(
+    cfg.ai.run(cfg.model, {
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ],
+      max_tokens: 2048,
+      temperature: 0.7,
+    }),
+    WORKERS_AI_TIMEOUT_MS
+  );
+  if (data && data.error) {
+    const detail = String(data.error.message || data.error || "오류").replace(/\s+/g, " ").trim().slice(0, 80);
+    throw new Error(`HTTP 500 · ${detail}`);
+  }
+  const text = workersAiText(data);
+  if (!text) throw new Error("응답이 비어 있어요");
+  return text;
+}
+
+const ASKERS = {
+  "제미나이": askGemini,
+  "오픈라우터": askOpenRouter,
+  "코히어": askCohere,
+  "클플": askWorkersAI,
+};
+
 function askProvider(env, name, history, who, text) {
   const cfg = providerConfig(env, name);
   if (!cfg) return Promise.resolve({ who: name, text: noteFor(name) });
   const system = SYSTEM_PROMPT.replace("{name}", name);
   const prompt = buildPrompt(history, who, text, name);
 
-  const task =
-    name === "제미나이" ? askGemini(cfg, system, prompt) : askOpenRouter(cfg, system, prompt);
+  const asker = ASKERS[name] || askOpenRouter;
+  const task = asker(cfg, system, prompt);
 
   return task
     .then((reply) => {

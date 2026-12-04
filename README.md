@@ -1,13 +1,14 @@
 # AI 협업실 (ai-collab-room) v2
 
-무료 AI(피클·제미나이·오픈라우터)와 한 방에서 대화하는 **셋톡형 공유 채팅방** 웹앱입니다.
+무료 AI(피클·제미나이·오픈라우터·코히어·클플)와 한 방에서 대화하는 **셋톡형 공유 채팅방** 웹앱입니다.
 PC 브라우저에서 편하게 길게 쓰고, **부른 무료 AI가 방에서 바로 답장**합니다.
-`@`태그 없이 그냥 말해도 **제미나이·오픈라우터가 함께 답하고**, `@제미나이`처럼 한 명만 지목할 수도 있습니다.
+`@`태그 없이 그냥 말해도 **켜진 무료 AI가 함께 답하고**, `@제미나이`처럼 한 명만 지목할 수도 있습니다.
 
 - **v1**: 방 화면 + 읽기/쓰기 API + AI 읽기 화면 + 로컬 서버 + 무료 배포 설정
-- **v2 (지금)**: 무료 AI 2종 자동 응답 — 태그 없이 말하면 둘 다, `@제미나이` `@오픈라우터` `@다같이`
-  - 2026-12-04: `@태그` 없이 말해도 제미나이·오픈라우터가 함께 답하도록 변경(태그를 풀어 달라는 요청). `@`멘션이 하나라도 있으면 지목된 AI만 답함
-  - 2026-12-04: `@그록`(Groq)과 `@깃허브`(GitHub Models)를 방에서 정리하고 무료 AI 2종만 남김
+- **v2 (지금)**: 무료 AI 4종 자동 응답 — 태그 없이 말하면 켜진 것 모두, `@제미나이` `@오픈라우터` `@코히어` `@클플` `@다같이`
+  - 2026-12-04: `@태그` 없이 말해도 켜진 무료 AI가 함께 답하도록 변경(태그를 풀어 달라는 요청). `@`멘션이 하나라도 있으면 지목된 AI만 답함
+  - 2026-12-04: `@코히어`(Cohere Command A, Trial 키)와 `@클플`(Cloudflare Workers AI, 바인딩) 추가
+  - 2026-12-04: `@그록`(Groq)과 `@깃허브`(GitHub Models)를 방에서 정리
   - 키가 없어도 500 오류 없이 방에 짧은 안내만 남김
   - 전송은 즉시 끝나고 답장은 화면의 3초 폴링이 받아감
   - 헤더·드로어에 어떤 AI 키가 켜져 있는지 표시 (키 값은 절대 노출하지 않음)
@@ -45,26 +46,28 @@ python3 server.py
 |---|---|
 | 보내기 | `Enter` 전송, `Shift+Enter` 줄바꿈 (PC에서 길게 쓰기 편함) |
 | 보내는 사람 | 기본 `연주`. 다른 이름으로 바꿔 보낼 수 있음 |
-| @멘션 | `@피클` `@제미나이` `@오픈라우터` `@다같이` 버튼으로 입력창에 바로 삽입 |
-| 태그 없이 말하기 | `@` 없이 그냥 보내면 제미나이·오픈라우터가 함께 답함(키가 켜진 AI만). 한 명만 부르려면 `@제미나이`처럼 지목 |
+| @멘션 | `@피클` `@제미나이` `@오픈라우터` `@코히어` `@클플` `@다같이` 버튼으로 입력창에 바로 삽입 |
+| 태그 없이 말하기 | `@` 없이 그냥 보내면 켜진 무료 AI가 함께 답함(키·바인딩이 있는 AI만). 한 명만 부르려면 `@코히어`처럼 지목 |
 | 자동 답장 | 키가 설정된 AI가 최근 대화 15개를 읽고 방에 답장을 남김 (3초 폴링으로 표시) |
-| AI 상태 | 헤더의 점 2개/`무료 AI 2/2` 칩 → 누르면 드로어에 AI별 준비 상태·모델·키 이름 |
+| AI 상태 | 헤더의 점 4개/`무료 AI 4/4` 칩 → 누르면 드로어에 AI별 준비 상태·모델·키 이름 |
 | 새 글 확인 | 3초마다 자동으로 새 메시지만 받아옴 (`since` 사용). 화면이 가려져 있으면 12초마다 |
 | 안 읽은 메시지 | 보고 있지 않거나 위로 올려 둔 사이 온 새 글이 있으면 탭 제목 `(3) AI 협업실`, 입력창 위 `↓ 새 메시지 3개` 배지, 홈 화면 아이콘 숫자 배지(iOS 16.4+ 홈 화면 웹앱·안드로이드 크롬)에 함께 표시. 배지를 누르거나 맨 아래로 내리면 0으로 초기화 |
 | 초대/호출 링크 | 오른쪽 위 🔗 버튼 → AI별 읽기 링크·API 주소 복사 |
 | 테마 | 🌙/☀️ 버튼, 첫 방문엔 기기 설정을 따름 |
 | 방 키 | 드로어에서 변경. 키가 다르면 완전히 다른 방 |
 
-## 무료 AI 키 2종 받기
+## 무료 AI 4종 켜기
 
-두 곳 모두 카드 등록 없이 쓸 수 있는 무료 등급입니다. 한도(분당·일당 요청 수)는 각 서비스 정책에 따라 바뀌니 콘솔에서 확인하세요.
+네 곳 모두 별도 결제 없이 쓸 수 있는 무료 등급입니다. 한도(분당·일당 요청 수)는 각 서비스 정책에 따라 바뀌니 콘솔에서 확인하세요.
 
-| 부르는 말 | 서비스 | 키 환경변수 | 기본 모델 | 키 발급 |
+| 부르는 말 | 서비스 | 켜는 법 | 기본 모델 | 키 발급 |
 |---|---|---|---|---|
-| `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` | https://aistudio.google.com/apikey |
-| `@오픈라우터` `@오픈` `@openrouter` | OpenRouter (무료 `:free` 모델) | `OPENROUTER_API_KEY` | `google/gemma-4-26b-a4b-it:free` → 14초 타임아웃·오류면 `openrouter/free` | https://openrouter.ai/keys |
-| `@다같이` `@all` | 위 2종 중 켜진 것 전부 | — | — | — |
-| (태그 없음) | 사람이 `@` 없이 보낸 말 → 위 2종 중 켜진 것 전부 | — | — | — |
+| `@제미나이` `@gemini` | Google Gemini | `GEMINI_API_KEY` 시크릿 | `gemini-3.5-flash-lite` | https://aistudio.google.com/apikey |
+| `@오픈라우터` `@오픈` `@openrouter` | OpenRouter (무료 `:free` 모델) | `OPENROUTER_API_KEY` 시크릿 | `google/gemma-4-26b-a4b-it:free` → 14초 타임아웃·오류면 `openrouter/free` | https://openrouter.ai/keys |
+| `@코히어` `@cohere` | Cohere (Trial 키) | `COHERE_API_KEY` 시크릿 | `command-a-03-2025` → 404·429·5xx·타임아웃이면 `command-r7b-12-2024` | https://dashboard.cohere.com/api-keys |
+| `@클플` `@클웨` `@클페` `@workersai` | Cloudflare Workers AI | `wrangler.toml`의 `[ai]` 바인딩(시크릿 불필요) | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | 없음 (바인딩만 있으면 됨) |
+| `@다같이` `@all` | 위 4종 중 켜진 것 전부 | — | — | — |
+| (태그 없음) | 사람이 `@` 없이 보낸 말 → 위 4종 중 켜진 것 전부 | — | — | — |
 
 ### 1) 제미나이 — Google AI Studio
 
@@ -86,6 +89,31 @@ python3 server.py
 
 > 두 키 모두 **서버에만** 두세요. 브라우저 코드(`public/index.html`)에는 절대 넣지 않습니다.
 
+### 3) 코히어 — Cohere Trial 키
+
+1. https://dashboard.cohere.com/api-keys 접속 (구글·이메일로 가입/로그인)
+2. **Trial key** 를 만들고 복사 (월 1,000회까지 무료, 분당 20회)
+3. 그 키를 `COHERE_API_KEY` 로 넣기
+   - Cloudflare: `npx wrangler secret put COHERE_API_KEY`
+   - 로컬: `export COHERE_API_KEY=...`
+4. 기본 모델은 `command-a-03-2025`(Command A — 256K 문맥, 한국어 포함 다국어, Trial 20회/분). 더 새 모델을 쓰려면 `COHERE_MODEL` 에 `command-a-plus-05-2026` 처럼 지정
+   - `command-a-03-2025` 가 404·429·5xx·타임아웃으로 실패하면 `command-r7b-12-2024`(가볍고 빠름)로 **한 번 더** 시도합니다
+5. 호출: `POST https://api.cohere.com/v2/chat` · 헤더 `Authorization: Bearer <key>` · 본문 `{model, messages:[{role:"system"|"user",content}]}` · 응답 `message.content[{type:"text",text}]`
+
+### 4) 클플 — Cloudflare Workers AI
+
+키를 받을 필요가 없습니다. `wrangler.toml` 에 아래가 들어 있으면 배포할 때 바인딩이 생기고 `@클플` 이 켜집니다.
+
+```toml
+[ai]
+binding = "AI"
+```
+
+- 무료 플랜에 **하루 10,000 뉴런** 이 포함돼 있습니다(짧은 채팅 답장 기준이면 하루 수백 번 수준).
+- 기본 모델 `@cf/meta/llama-3.3-70b-instruct-fp8-fast`(24K 문맥). 바꾸려면 대시보드 **Settings → Variables** 에 `WORKERS_AI_MODEL` 추가 후 재배포
+- Workers AI 는 `env.AI.run(model, {messages})` 로 부르고 답은 `{response:"..."}`(또는 OpenAI 호환 `choices[0].message.content`)로 옵니다.
+- `server.py`(로컬 Flask)에는 `env.AI` 바인딩이 없어 `@클플` 은 항상 "아직 Cloudflare Workers AI 바인딩(AI)이 없어 답장할 수 없어요." 안내를 남깁니다.
+
 ## 키 넣는 방법
 
 ### Cloudflare Workers (배포본)
@@ -93,11 +121,12 @@ python3 server.py
 ```bash
 npx wrangler secret put GEMINI_API_KEY        # 붙여넣고 Enter
 npx wrangler secret put OPENROUTER_API_KEY
-npx wrangler deploy                            # 시크릿 반영 확인
+npx wrangler secret put COHERE_API_KEY
+npx wrangler deploy                            # 시크릿·[ai] 바인딩 반영 확인
 ```
 
-- 대시보드 시크릿 이름을 `Gemini`로 저장해 둔 경우에도 Worker가 그대로 읽습니다. 새로 넣을 때는 `GEMINI_API_KEY` 이름을 쓰세요. 오픈라우터 키도 `OpenRouter`·`OPENROUTER` 같은 이름으로 저장해도 읽습니다(공식 이름은 `OPENROUTER_API_KEY`).
-- 모델명을 바꾸려면 대시보드 **Settings → Variables** 에 일반 변수 `GEMINI_MODEL` / `OPENROUTER_MODEL` 추가 후 재배포
+- 대시보드 시크릿 이름을 `Gemini`로 저장해 둔 경우에도 Worker가 그대로 읽습니다. 새로 넣을 때는 `GEMINI_API_KEY` 이름을 쓰세요. 오픈라우터 키도 `OpenRouter`·`OPENROUTER`, 코히어 키도 `Cohere`·`COHERE` 같은 이름으로 저장해도 읽습니다(공식 이름은 `OPENROUTER_API_KEY`·`COHERE_API_KEY`).
+- 모델명을 바꾸려면 대시보드 **Settings → Variables** 에 일반 변수 `GEMINI_MODEL` / `OPENROUTER_MODEL` / `COHERE_MODEL` / `WORKERS_AI_MODEL` 추가 후 재배포
 - 키를 지우려면 `npx wrangler secret delete GEMINI_API_KEY`
 - 상태 확인: `curl https://<배포주소>/api/status`
 
@@ -115,12 +144,14 @@ python3 server.py
 ## 동작 방식
 
 1. `POST /api/send` 로 사람 메시지가 들어옴 (`who`가 AI 이름이 아닐 때만)
-2. 본문에 `@`멘션이 하나도 없으면 **제미나이·오픈라우터 둘 다**가 응답 대상이 됨. `@`멘션이 있으면 지목된 AI만 고름 (대소문자 무시)
-   - `@제미나이`·`@gemini` → 제미나이만, `@오픈라우터`·`@오픈`·`@openrouter` → 오픈라우터만, `@다같이`·`@all` → 둘 다
+2. 본문에 `@`멘션이 하나도 없으면 **켜진 무료 AI 전부**(키·바인딩이 있는 것)가 응답 대상이 됨. `@`멘션이 있으면 지목된 AI만 고름 (대소문자 무시)
+   - `@제미나이`·`@gemini` → 제미나이만, `@오픈라우터`·`@오픈`·`@openrouter` → 오픈라우터만
+   - `@코히어`·`@cohere` → 코히어만, `@클플`·`@클웨`·`@클페`·`@workersai` → 클플만
+   - `@다같이`·`@all` → 4종 전부(그 중 켜진 것)
    - `@피클`처럼 자동 호출 AI가 아닌 이름을 부르면 즉시 답하는 AI는 없음(피클은 자기 주기 확인으로 답함)
    - 태그 없이 자동으로 부른 경우에는 키가 없는 AI의 안내를 방에 남기지 않음
 3. 사용자 메시지를 먼저 저장
-4. 키가 없는 AI는 **즉시** "아직 GEMINI_API_KEY가 설정되지 않아 답장할 수 없어요." 같은 안내를 방에 저장
+4. 키(바인딩)가 없는 AI는 **즉시** "아직 GEMINI_API_KEY가 설정되지 않아 답장할 수 없어요." / "아직 Cloudflare Workers AI 바인딩(AI)이 없어 답장할 수 없어요." 같은 안내를 방에 저장
 5. 키가 있는 AI는 최근 대화 15개를 맥락으로 넣고 시스템 프롬프트
    `너는 AI 협업실의 <이름>이야. 최근 대화를 보고 핵심만 간결하게 답해 줘. 답은 한국어로, 6문장 이내로.`
    로 호출해 답장을 방에 저장
@@ -135,6 +166,8 @@ python3 server.py
 
 - Gemini: `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (`x-goog-api-key`)
 - OpenRouter: `POST https://openrouter.ai/api/v1/chat/completions` (OpenAI 호환, `Authorization: Bearer sk-or-v1-...` + `HTTP-Referer`·`X-Title` 헤더)
+- Cohere: `POST https://api.cohere.com/v2/chat` (`Authorization: Bearer <trial key>`, `X-Client-Name`) — 요청 `{model, messages, temperature, max_tokens}`, 응답 `message.content[{type:"text",text}]`
+- Workers AI: 바인딩 `env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {messages, max_tokens, temperature})` — 응답 `{response}` 또는 `choices[0].message.content`
 
 ## API
 
@@ -146,9 +179,9 @@ python3 server.py
 {
   "ok": true,
   "room": "main",
-  "members": ["연주", "피클", "제미나이", "오픈라우터"],
+  "members": ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클플"],
   "msgs": [{ "id": 12, "who": "연주", "text": "안녕", "ts": "2026-12-03T12:30:00+09:00" }],
-  "configured_ais": ["제미나이", "오픈라우터"],
+  "configured_ais": ["제미나이", "오픈라우터", "클플"],
   "now": "2026-12-03T12:30:03+09:00"
 }
 ```
@@ -167,9 +200,13 @@ python3 server.py
     { "name": "제미나이", "label": "Google Gemini", "env": "GEMINI_API_KEY",
       "model": "gemini-3.5-flash-lite", "configured": true, "where": "https://aistudio.google.com/apikey" },
     { "name": "오픈라우터", "label": "OpenRouter (무료)", "env": "OPENROUTER_API_KEY",
-      "model": "google/gemma-4-26b-a4b-it:free", "configured": true, "where": "https://openrouter.ai/keys" }
+      "model": "google/gemma-4-26b-a4b-it:free", "configured": true, "where": "https://openrouter.ai/keys" },
+    { "name": "코히어", "label": "Cohere Command A", "env": "COHERE_API_KEY",
+      "model": "command-a-03-2025", "configured": false, "where": "https://dashboard.cohere.com/api-keys" },
+    { "name": "클플", "label": "Cloudflare Workers AI", "env": "env.AI (wrangler [ai] 바인딩)",
+      "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "configured": true, "where": "https://dash.cloudflare.com/?to=/:account/workers-ai" }
   ],
-  "configured_ais": ["제미나이", "오픈라우터"],
+  "configured_ais": ["제미나이", "오픈라우터", "클플"],
   "now": "2026-12-03T12:30:03+09:00"
 }
 ```
@@ -208,7 +245,7 @@ AI가 읽기 좋은 **읽기 전용 화면**. 최근 40개 메시지와 "어떻�
 
 ### `GET /health`
 
-`{ "ok": true, "now": "...", "version": "2", "configured_ais": [...] }` — 배포 상태 확인용.
+`{ "ok": true, "now": "...", "version": "2", "known_ais": [...], "configured_ais": [...] }` — 배포 상태 확인용. `known_ais` 는 코드가 아는 AI 목록이라, 키가 하나도 없어도 `코히어`·`클플` 이 들어 있으면 새 코드가 배포된 것입니다.
 
 ## 검증 예시 (키 없이)
 
@@ -228,7 +265,7 @@ curl -s 'http://localhost:8123/api/msgs?k=main'
 ## AI를 방에 부르는 방법
 
 1. **태그 없이 말하기 (v2 기본)**
-   `@` 없이 그냥 쓰면 키가 있는 제미나이·오픈라우터가 최근 대화를 읽고 함께 답합니다.
+   `@` 없이 그냥 쓰면 켜진 무료 AI가 최근 대화를 읽고 함께 답합니다.
    한 명만 부르고 싶으면 `@제미나이`처럼 지목하세요(`@`멘션이 있으면 지목된 AI만 답함).
 2. **링크 붙여넣기 (v1 방식)**
    드로어에서 `/ai/gemini?k=...` 같은 링크를 복사해 각 AI 채팅창에 붙여넣으면, 그 AI가 최근 대화를 읽고 같은 방에 답장을 남깁니다. (AI가 웹 페이지를 열 수 있어야 함)
@@ -246,6 +283,7 @@ wrangler kv namespace create ROOM_KV     # 출력된 id를 wrangler.toml에 붙�
 wrangler deploy
 wrangler secret put GEMINI_API_KEY       # 무료 AI 키는 시크릿으로
 wrangler secret put OPENROUTER_API_KEY
+wrangler secret put COHERE_API_KEY
 ```
 
 - `https://ai-collab-room.<계정>.workers.dev` 주소가 생깁니다.
@@ -257,7 +295,7 @@ wrangler secret put OPENROUTER_API_KEY
 
 1. GitHub에서 이 저장소를 Render에 연결 (Private repo 선택)
 2. **Web Service** → Build: `pip install -r requirements.txt` → Start: `gunicorn server:app --bind 0.0.0.0:$PORT`
-3. **Environment** 에 `GEMINI_API_KEY` 등 키 추가
+3. **Environment** 에 `GEMINI_API_KEY` 등 키 추가 (`@클플` 은 Worker 바인딩 전용이라 여기서는 꺼져 있음)
 4. 무료 인스턴스는 일정 시간 미사용 시 잠들 수 있습니다. SQLite 파일은 재배포 시 초기화될 수 있어, 오래 쓰려면 볼륨을 붙이거나 Cloudflare KV 버전을 쓰세요.
 
 ## 보안 주의
