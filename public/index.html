@@ -712,11 +712,11 @@
   let composing = false;
   let growFrame = 0;
   let lastLen = 0;
+  const INPUT_MAX_H = 180;
 
   function measureGrow(){
-    const max = 180;
     input.style.height = "auto";
-    input.style.height = Math.min(input.scrollHeight, max) + "px";
+    input.style.height = Math.min(input.scrollHeight, INPUT_MAX_H) + "px";
   }
   function autoGrow(force){
     if (growFrame) cancelAnimationFrame(growFrame);
@@ -729,7 +729,7 @@
       if (force || (!composing && (shrank || !len))){ measureGrow(); return; }
       // 늘어난 경우·조합 중에는 이미 넘칠 때만 키운다
       if (input.scrollHeight > input.offsetHeight + 1){
-        input.style.height = Math.min(input.scrollHeight, max) + "px";
+        input.style.height = Math.min(input.scrollHeight, INPUT_MAX_H) + "px";
       }
     });
   }
