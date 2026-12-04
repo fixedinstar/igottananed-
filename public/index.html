@@ -22,7 +22,7 @@
     --c-openrouter:#9db6d4; --c-etc:#9a9a9a;
   }
   *{box-sizing:border-box}
-  html,body{height:100%}
+  html,body{height:100%; -webkit-text-size-adjust:100%}
   body{
     margin:0; background:var(--bg); color:var(--text);
     font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
@@ -148,7 +148,9 @@
   .box:focus-within{border-color:color-mix(in srgb, var(--accent) 55%, var(--line))}
   .box textarea{
     width:100%; border:0; outline:0; resize:none; background:transparent;
-    min-height:44px; max-height:180px; font-size:14.5px; line-height:1.6; padding:4px 2px;
+    /* 16px 미만이면 iOS가 포커스할 때 화면을 확대해 타이핑이 흔들린다 */
+    min-height:44px; max-height:180px; font-size:16px; line-height:1.6; padding:4px 2px;
+    -webkit-appearance:none; appearance:none;
   }
   .box textarea::placeholder{color:var(--faint)}
   .box-foot{display:flex; align-items:center; gap:8px; padding-top:6px}
@@ -253,7 +255,10 @@
     .msg .body{max-width:84%}
     /* 전송 버튼은 모바일에서도 항상 보이게 두고, 글자 수 표시만 숨긴다 */
     .hint{display:none}
-    .top{padding:0 10px}
+    /* iOS Safari/Chrome은 입력창 글자가 16px 미만이면 포커스할 때 확대해 레이아웃이 흔들린다 */
+    .box textarea, .sender select, .row input{font-size:16px}
+    /* blur()는 모바일 스크롤·리플로우와 겹치면 무겁다 */
+    .top{backdrop-filter:none; -webkit-backdrop-filter:none; background:var(--bg); padding:0 10px}
     .aichip{max-width:42px; padding:0 8px; justify-content:center}
     .aichip .txt{display:none}
     .thinking{font-size:11px}
@@ -692,7 +697,7 @@
         setTimeout(() => load(false), 1200);
       }
       input.value = "";
-      autoGrow();
+      autoGrow(true);
       updateCount();
     } catch (e){
       toast("전송하지 못했어요. 연결을 확인해 주세요.");
@@ -702,9 +707,29 @@
     }
   }
 
-  function autoGrow(){
+  // 타이핑할 때마다 height:auto 로 되돌리면 매 글자 강제 리플로우가 생긴다.
+  // 프레임당 한 번만 재고, 늘어날 때는 넘칠 때만 키우며, 줄었을 때·비웠을 때만 다시 잰다.
+  let composing = false;
+  let growFrame = 0;
+  let lastLen = 0;
+
+  function measureGrow(){
+    const max = 180;
     input.style.height = "auto";
-    input.style.height = Math.min(input.scrollHeight, 180) + "px";
+    input.style.height = Math.min(input.scrollHeight, max) + "px";
+  }
+  function autoGrow(force){
+    if (growFrame) cancelAnimationFrame(growFrame);
+    growFrame = requestAnimationFrame(() => {
+      growFrame = 0;
+      const len = input.value.length;
+      const shrank = len < lastLen;
+      lastLen = len;
+      if (force || !len || shrank){ measureGrow(); return; }
+      if (input.scrollHeight > input.offsetHeight + 1){
+        input.style.height = Math.min(input.scrollHeight, max) + "px";
+      }
+    });
   }
   function updateCount(){
     const n = input.value.length;
@@ -712,9 +737,20 @@
     sendBtn.disabled = n === 0;
   }
 
-  input.addEventListener("input", () => { autoGrow(); updateCount(); });
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => {
+    composing = false;
+    autoGrow(true);
+    updateCount();
+  });
+  input.addEventListener("input", () => {
+    updateCount();
+    // 한글 자모 조합 중에는 높이를 건드리지 않는다(조합 끝에 한 번만 잰다)
+    if (composing) return;
+    autoGrow();
+  });
   input.addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing){
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !composing){
       e.preventDefault();
       send();
     }
@@ -735,7 +771,7 @@
       input.focus();
       const pos = start + token.length;
       input.setSelectionRange(pos, pos);
-      autoGrow(); updateCount();
+      autoGrow(true); updateCount();
     });
     $("#mentions").appendChild(b);
   });
