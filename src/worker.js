@@ -358,7 +358,8 @@ function attachmentNote(attachments) {
 function withAttachmentNote(text, attachments) {
   const note = attachmentNote(attachments);
   if (!note) return text;
-  return (text ? text + "\n\n" : "") + note;
+  // AI 는 사진 내용을 직접 볼 수 없어, 본 것처럼 답하지 않도록 한 줄 더 붙인다.
+  return (text ? text + "\n\n" : "") + note + "\n(첨부는 파일 이름만 보여요. 사진·파일 내용을 직접 볼 수는 없어요.)";
 }
 
 /* ------------------------------------------------ 무료 AI 설정 */

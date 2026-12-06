@@ -319,7 +319,8 @@ def with_attachment_note(text, attachments):
     note = attachment_note(attachments)
     if not note:
         return text
-    return (text + "\n\n" if text else "") + note
+    # AI 는 사진 내용을 직접 볼 수 없어, 본 것처럼 답하지 않도록 한 줄 더 붙인다.
+    return (text + "\n\n" if text else "") + note + "\n(첨부는 파일 이름만 보여요. 사진·파일 내용을 직접 볼 수는 없어요.)"
 
 
 def history_line(row):
