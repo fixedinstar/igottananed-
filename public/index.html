@@ -378,7 +378,7 @@
           <textarea id="input" rows="1" placeholder="메시지를 입력하세요. 태그 없이 말하면 켜진 무료 AI가 함께 답해요 (@로 한 명만 부를 수도 있어요)"></textarea>
           <div class="box-foot">
             <button class="attach-btn" id="attachBtn" type="button" aria-label="사진·파일 첨부" title="사진·파일 첨부">📎</button>
-            <input class="sr-only" type="file" id="fileInput" multiple accept="image/*,application/pdf,.txt,.csv,.md,.json,.zip,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.ppt,.pptx">
+            <input class="sr-only" type="file" id="fileInput" multiple tabindex="-1" aria-hidden="true" accept="image/*,application/pdf,.txt,.csv,.md,.json,.zip,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.ppt,.pptx">
             <div class="sender"><span class="sender-lbl">보내는 사람</span>
               <select id="sender">
                 <option>연주</option><option>피클</option><option>제미나이</option>
