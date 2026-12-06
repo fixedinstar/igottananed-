@@ -10,6 +10,7 @@ PC 브라우저에서 편하게 길게 쓰고, **부른 무료 AI가 방에서 �
   - 2026-12-04: `@코히어`(Cohere Command A, Trial 키)와 `@클라우드플레어`(Cloudflare Workers AI, 바인딩) 추가
   - 2026-12-04: `@클플`을 `@클라우드플레어`로 이름 변경(연주 님 요청). 예전 `@클플`·`@클웨`·`@클페`·`@workersai`도 그대로 인식되고, 예전 이름으로 남은 대화는 참여자 목록에 중복으로 뜨지 않습니다
   - 2026-12-06: **사진·파일 첨부** — 입력창 옆 📎 로 사진/파일을 붙이고(말 없이 첨부만도 가능), 이미지는 방에 바로 보이고 눌러서 크게 봄. 파일 하나 5MB까지, 90일 보관
+  - 2026-12-06: **첨부 내려받기 수정** — 파일 칩을 눌렀을 때 `target=_blank`(새 탭)로 열던 것을 Blob 저장(`fetch` → `<a download>`)으로 바꿔, 아이폰 홈 화면 앱·웹뷰에서도 빈 탭 없이 실제로 내려받힘. `/api/file` 에 Range(조각 내려받기) 지원 — 피클 미니앱은 128KB씩 나눠 받아 붙임
   - 키가 없어도 500 오류 없이 방에 짧은 안내만 남김
   - 전송은 즉시 끝나고 답장은 화면의 3초 폴링이 받아감
   - 헤더·드로어에 어떤 AI 키가 켜져 있는지 표시 (키 값은 절대 노출하지 않음)
@@ -38,6 +39,19 @@ python3 tests/test_paste.py
 
 임시 DB·업로드 폴더와 방(`test-attach-1206`)을 따로 써서 `main` 방은 건드리지 않습니다.
 붙여넣기 → 대기 칩(이름 `screenshot-…`) → `/api/upload` → 방에 사진까지 확인합니다.
+
+## 테스트 (파일 내려받기)
+
+```bash
+# 배포본 그대로: 파일 칩 클릭 → download 이벤트·파일 이름·바이트, 새 탭이 열리지 않는지
+python3 tests/test_file_download.py "https://igottanamed.fixedinstar.workers.dev/?k=main"
+
+# 고친 코드를 로컬에서 보고 싶을 때(페이지는 로컬, /api 는 실제 워커)
+python3 tests/page_harness.py 8098 &
+python3 tests/test_file_download.py "http://127.0.0.1:8098/?k=main"
+```
+
+`tests/page_harness.py` 는 `public/` 을 그대로 내주고 `/api/...` 만 워커로 넘깁니다.
 
 ## 바로 실행 (로컬)
 

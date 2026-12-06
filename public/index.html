@@ -583,8 +583,10 @@
     if (savingFile) return;
     savingFile = true;
     toast("내려받는 중… " + fname);
+    let status = 0;
     try {
       const res = await fetch(url, { credentials: "same-origin", cache: "force-cache" });
+      status = res.status;
       if (!res.ok) throw new Error("HTTP " + res.status);
       const blob = await res.blob();
       if (!blob.size) throw new Error("빈 파일");
@@ -599,7 +601,12 @@
       setTimeout(() => { a.remove(); URL.revokeObjectURL(objUrl); }, 60000);
       toast("저장했어요 · " + fname);
     } catch (err) {
-      // Blob 저장이 막히는 환경 — 첨부 주소로 이동해도 Content-Disposition: attachment 라 내려받기로 처리된다.
+      if (status) {
+        // 서버가 답했는데 실패(404 등) — 주소로 이동해도 같은 오류라 안내만 한다.
+        toast(status === 404 ? "파일이 없어졌어요 (보관 90일 지난 파일)" : "내려받지 못했어요 (HTTP " + status + ")");
+        return;
+      }
+      // 네트워크 자체가 막힌 환경 — 첨부 주소로 이동해도 Content-Disposition: attachment 라 내려받기로 처리된다.
       try {
         const a = document.createElement("a");
         a.href = url;
