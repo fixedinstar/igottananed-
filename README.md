@@ -28,6 +28,17 @@ ai-collab-room/
 └─ README.md
 ```
 
+## 테스트 (붙여넣기 첨부)
+
+```bash
+python3 -m pip install flask playwright
+python3 -m playwright install chromium
+python3 tests/test_paste.py
+```
+
+임시 DB·업로드 폴더와 방(`test-attach-1206`)을 따로 써서 `main` 방은 건드리지 않습니다.
+붙여넣기 → 대기 칩(이름 `screenshot-…`) → `/api/upload` → 방에 사진까지 확인합니다.
+
 ## 바로 실행 (로컬)
 
 ```bash

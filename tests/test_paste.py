@@ -178,6 +178,15 @@ def main():
         check(res["prevented"] is False, "다른 입력칸의 붙여넣기는 가로채지 않는다")
         check(len(page.evaluate(JS_CHIPS)) == 0, "그때는 첨부 칩도 생기지 않는다")
 
+        # ---------- 6b. 아무 데도 포커스가 없을 때(body) ----------
+        print("\n[6b] 입력창 밖(body)에서 붙여넣기")
+        res = page.evaluate(JS_PASTE, {"sel": "body", "images": [{"name": "image.png", "type": "image/png"}]})
+        chips = page.evaluate(JS_CHIPS)
+        check(res["prevented"] is True, "body에서도 그림 붙여넣기를 받는다")
+        check(len(chips) == 1, "첨부 칩이 생긴다", chips)
+        check(page.evaluate("() => document.activeElement && document.activeElement.id") == "input",
+              "입력창으로 포커스가 간다")
+
         # ---------- 7. 미니앱 페이지 ----------
         print("\n[7] 미니앱 페이지(mini-apps/ai-collab-room/index.html)")
         page2 = ctx.new_page()
