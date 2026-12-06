@@ -981,6 +981,81 @@
     });
   })();
 
+  /* ---------- 붙여넣기(Ctrl+V · Cmd+V) ---------- */
+  // PC에서 Win+Shift+S · PrtSc · Cmd+Ctrl+Shift+4 로 찍은 화면이나 복사한 사진은
+  // 클립보드에 "파일"로 들어 있다. 글만 붙여넣을 때는 브라우저 기본 동작을 그대로 두고,
+  // 그림·파일이 오면 📎·끌어다 놓기와 같은 대기 칩으로 받아 그대로 올린다.
+  const GENERIC_CLIP_NAME = /^(image|blob|unknown|clipboard|unnamed|untitled|paste|screenshot)([-_ ]?\d+)?(\.(png|jpe?g|gif|webp|bmp|heic|heif|tiff?))?$/i;
+
+  // 이름 없는 캡처에 붙일 이름: screenshot-YYYYMMDD-HHMMSS.png (형식에 맞는 확장자)
+  function pasteStampName(blob){
+    const d = new Date();
+    const p = n => String(n).padStart(2, "0");
+    const stamp = "" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+    const type = String(blob.type || "").toLowerCase();
+    const isImage = /^image\//.test(type);
+    const sub = (type.split("/")[1] || "").split("+")[0].replace(/[^a-z0-9]/g, "").slice(0, 8);
+    let ext = sub || (isImage ? "png" : "bin");
+    if (isImage){
+      if (/^jpe?g$/.test(sub)) ext = "jpg";
+      else if (/^svg/.test(sub)) ext = "svg";
+    }
+    return (isImage ? "screenshot-" : "paste-") + stamp + "." + ext;
+  }
+
+  function pasteFiles(cd){
+    const out = [];
+    if (!cd) return out;
+    if (cd.items){                      // items 쪽이 형식(type)을 더 정확히 준다
+      for (let i = 0; i < cd.items.length; i++){
+        const it = cd.items[i];
+        if (it.kind !== "file") continue;
+        const f = it.getAsFile ? it.getAsFile() : null;
+        if (f) out.push(f);
+      }
+    }
+    if (!out.length && cd.files){
+      for (let i = 0; i < cd.files.length; i++) out.push(cd.files[i]);
+    }
+    return out;
+  }
+
+  // 클립보드 사진은 이름이 없거나 image.png 처럼 뭉뚱그려 온다 → screenshot-날짜-시각.png
+  function namePasteFile(f){
+    if (f.name && !GENERIC_CLIP_NAME.test(f.name)) return f;
+    try { return new File([f], pasteStampName(f), { type: f.type || "" }); }
+    catch (e){ return f; }
+  }
+
+  function pasteTextAtCaret(str){
+    const s = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const e2 = input.selectionEnd == null ? s : input.selectionEnd;
+    input.value = input.value.slice(0, s) + str + input.value.slice(e2);
+    const pos = s + str.length;
+    try { input.setSelectionRange(pos, pos); } catch (err) {}
+    autoGrow(true);
+    updateCount();
+  }
+
+  document.addEventListener("paste", e => {
+    const t = e.target;
+    const tag = (t && t.tagName) || "";
+    const inField = tag === "TEXTAREA" || tag === "INPUT" || !!(t && t.isContentEditable);
+    if (inField && t !== input) return;      // 방 키 등 다른 입력칸에는 손대지 않는다
+    const cd = e.clipboardData;
+    const files = pasteFiles(cd);
+    if (!files.length) return;               // 글만 붙여넣을 때는 기본 동작 그대로
+    e.preventDefault();                      // 그림이 글자로 깨져 들어가거나 두 번 붙는 것을 막는다
+    if (t !== input) input.focus();
+    addFiles(files.map(namePasteFile));
+    // 글과 그림이 함께 온 경우(엑셀·한글 등) 글은 잃지 않게 커서 자리에 넣는다
+    let tout = "";
+    try { tout = cd && cd.getData ? cd.getData("text/plain") : ""; } catch (err) { tout = ""; }
+    let hasHtml = false;
+    if (cd && cd.types) for (let i = 0; i < cd.types.length; i++) if (cd.types[i] === "text/html") hasHtml = true;
+    if (tout && !hasHtml && !/^data:/i.test(tout.trim())) pasteTextAtCaret(tout);
+  });
+
   function readAsDataURL(blob){
     return new Promise((resolve, reject) => {
       const fr = new FileReader();
