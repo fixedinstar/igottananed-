@@ -31,6 +31,14 @@
  *   2026-12-04: 31B(30.7B dense, 응답이 느려 25초 타임아웃 빈발) → 26B A4B
  *   (MoE, 토큰당 3.8B만 활성 → 훨씬 빠르고 한국어 품질은 거의 같음)로 교체.
  *   모델을 바꾸려면 일반 변수 OPENROUTER_MODEL 을 지정한다(예: nvidia/nemotron-3.5-lightning:free).
+ *
+ * 2026-12-06: 사진·파일 첨부를 붙였다.
+ *   POST /api/upload  → JSON({k,name,type,data(base64|dataURL)}) 또는 multipart/form-data(file)
+ *                       파일은 ROOM_KV 에 file:{room}:{fileId} 로 저장(최대 5MB, 90일 보관)
+ *                       응답 {ok:true, file:{id,name,type,size,url}}
+ *   GET  /api/file?k=&id= → 원본 바이트. 이미지는 inline, 그 밖의 파일은 attachment 로 내려준다.
+ *   POST /api/send 에 attachments 배열을 실을 수 있고, 첨부만 있고 글이 비어도 보낼 수 있다.
+ *   AI 호출 때는 프롬프트에 [첨부: 파일이름] 한 줄을 덧붙인다(내용은 AI가 직접 볼 수 없음).
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
@@ -44,6 +52,12 @@ const MAX_MSGS = 400;
 const MAX_TEXT = 8000;
 const REPLY_MAX = 2000;
 const CONTEXT_LIMIT = 15;
+// 첨부 — 무료 KV(1GB)와 폰 업로드 속도를 같이 생각한 값
+const MAX_FILE_BYTES = 5 * 1024 * 1024;          // 첨부 하나 최대 5MB
+const MAX_ATTACHMENTS = 6;                       // 메시지 하나에 붙일 수 있는 첨부 수
+const FILE_TTL_SECONDS = 60 * 60 * 24 * 90;      // 90일 뒤 자동 삭제(오래된 사진이 저장소를 채우지 않게)
+// 브라우저가 그대로 보여 줄 수 있는 이미지 — svg 는 스크립트가 들어갈 수 있어 inline 에서 뺀다
+const INLINE_IMAGE_RE = /^image\/(png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i;
 
 const ALIASES = {
   pickle: "피클", "피클": "피클",
@@ -141,6 +155,8 @@ export default {
       if (path === "/api/msgs" && request.method === "GET") return await apiMsgs(url, env);
       if (path === "/api/status" && request.method === "GET") return await apiStatus(url, env);
       if (path === "/api/send" && request.method === "POST") return await apiSend(request, env, ctx);
+      if (path === "/api/upload" && request.method === "POST") return await apiUpload(request, env);
+      if (path === "/api/file" && request.method === "GET") return await apiFile(url, env);
       if (path === "/health") {
         return json({
           ok: true,
@@ -148,6 +164,8 @@ export default {
           version: "2",
           known_ais: PROVIDER_ORDER.slice(),
           configured_ais: configuredAis(env),
+          max_file_bytes: MAX_FILE_BYTES,
+          max_attachments: MAX_ATTACHMENTS,
         });
       }
       if (path.startsWith("/ai/") && request.method === "GET") return await aiView(url, env, path.slice(4));
@@ -226,6 +244,7 @@ async function appendMessages(env, k, entries) {
       text: String(e.text || "").slice(0, MAX_TEXT),
       ts: nowIso(),
     };
+    if (Array.isArray(e.attachments) && e.attachments.length) msg.attachments = e.attachments;
     room.seq = msg.id;
     room.msgs.push(msg);
     saved.push(msg);
@@ -233,6 +252,113 @@ async function appendMessages(env, k, entries) {
   if (room.msgs.length > MAX_MSGS) room.msgs = room.msgs.slice(-MAX_MSGS);
   await writeRoom(env, k, room);
   return saved;
+}
+
+/* ------------------------------------------------ 첨부 파일 */
+const TYPE_BY_EXT = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+  webp: "image/webp", heic: "image/heic", heif: "image/heif", bmp: "image/bmp",
+  avif: "image/avif", svg: "image/svg+xml",
+  pdf: "application/pdf", txt: "text/plain", md: "text/markdown", csv: "text/csv",
+  json: "application/json", zip: "application/zip",
+  hwp: "application/x-hwp", hwpx: "application/hwp+zip",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  mp3: "audio/mpeg", m4a: "audio/mp4", mp4: "video/mp4", mov: "video/quicktime",
+};
+
+function cleanFileName(v) {
+  const s = String(v || "")
+    .replace(/[\r\n\t]/g, " ")
+    .split(/[\\/]/)
+    .pop()
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim();
+  return s.slice(0, 120);
+}
+
+function guessType(name) {
+  const m = /\.([0-9A-Za-z]{1,6})$/.exec(String(name || ""));
+  const ext = m ? m[1].toLowerCase() : "";
+  return TYPE_BY_EXT[ext] || "application/octet-stream";
+}
+
+function cleanType(v) {
+  const t = String(v || "").split(";")[0].trim().slice(0, 100);
+  return /^[0-9A-Za-z.+-]+\/[0-9A-Za-z.+-]+$/.test(t) ? t : "application/octet-stream";
+}
+
+function cleanFileId(v) {
+  return String(v || "").replace(/[^0-9A-Za-z_-]/g, "").slice(0, 64);
+}
+
+function fileKey(k, id) {
+  return `file:${k}:${id}`;
+}
+
+function fileUrl(k, id) {
+  return `/api/file?k=${encodeURIComponent(k)}&id=${encodeURIComponent(id)}`;
+}
+
+function newFileId() {
+  try {
+    if (typeof crypto !== "undefined" && crypto && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID().replace(/-/g, "");
+    }
+    if (typeof crypto !== "undefined" && crypto && typeof crypto.getRandomValues === "function") {
+      const a = new Uint8Array(12);
+      crypto.getRandomValues(a);
+      let out = "";
+      for (let i = 0; i < a.length; i++) out += a[i].toString(16).padStart(2, "0");
+      return out;
+    }
+  } catch (e) {
+    /* 아래 임시 방식으로 */
+  }
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** 첨부 메타 배열을 정리한다. id 모양이 틀린 항목은 버리고, url 은 서버가 직접 만든다. */
+function cleanAttachments(list, k) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  list.slice(0, MAX_ATTACHMENTS).forEach((a) => {
+    if (!a || typeof a !== "object") return;
+    const rawId = String(a.id || "");
+    const id = cleanFileId(rawId);
+    // 정리한 id 가 원본과 다르거나 너무 짧으면 잘못된 id 로 본다(경로·특수문자 섞임 차단).
+    if (!id || id !== rawId || id.length < 8) return;
+    const name = cleanFileName(a.name) || id;
+    const type = cleanType(a.type || guessType(name));
+    const size = Math.max(0, Math.min(MAX_FILE_BYTES, Number(a.size) || 0));
+    out.push({ id: id, name: name, type: type, size: size, url: fileUrl(k, id) });
+  });
+  return out;
+}
+
+/** AI 프롬프트에 덧붙는 첨부 한 줄. */
+function attachmentNote(attachments) {
+  if (!Array.isArray(attachments) || !attachments.length) return "";
+  const names = attachments.map((a) => a.name || a.id).join(", ");
+  return `[첨부: ${names}]`;
+}
+
+/** 글 + 첨부 한 줄을 AI 프롬프트용 텍스트로 만든다(저장은 원문 그대로). */
+function withAttachmentNote(text, attachments) {
+  const note = attachmentNote(attachments);
+  if (!note) return text;
+  return (text ? text + "\n\n" : "") + note;
 }
 
 /* ------------------------------------------------ 무료 AI 설정 */
@@ -651,14 +777,24 @@ async function apiSend(request, env, ctx) {
   const k = cleanRoom(data.k);
   const who = String(data.who || "연주").trim().slice(0, 32) || "연주";
   const text = String(data.text || "").trim().slice(0, MAX_TEXT);
+  const attachments = cleanAttachments(data.attachments, k);
 
-  if (!text) return json({ ok: false, error: "text is required" }, 400);
+  // 글 없이 사진·파일만 보내도 된다(첨부가 있어야 통과).
+  if (!text && !attachments.length) return json({ ok: false, error: "text or attachments is required" }, 400);
 
   // 사람 메시지에만 반응하고, 맥락은 '이 메시지 직전'까지 쓴다.
+  // 첨부만 있고 글이 비면 @멘션이 없는 것과 같이 자동 호출 대상이 답한다.
   const asked = respondersFor(who, text);
   const names = asked.names;
   const room = await readRoom(env, k);
-  const history = names.length ? room.msgs.slice(-CONTEXT_LIMIT).map((m) => ({ who: m.who, text: m.text })) : [];
+  const history = names.length
+    ? room.msgs.slice(-CONTEXT_LIMIT).map((m) => ({
+        who: m.who,
+        text: m.text + (attachmentNote(m.attachments) ? "\n" + attachmentNote(m.attachments) : ""),
+      }))
+    : [];
+  // AI 에게는 글 + [첨부: 이름] 한 줄을 함께 넘긴다(사진 내용 자체는 볼 수 없다).
+  const promptText = withAttachmentNote(text, attachments);
 
   const pending = names.filter((n) => !!providerConfig(env, n));
   // 태그 없이 자동으로 부른 경우에는 키 없는 AI 안내를 남기지 않는다(메시지마다 안내가 쌓이지 않게)
@@ -666,13 +802,13 @@ async function apiSend(request, env, ctx) {
     ? []
     : names.filter((n) => !providerConfig(env, n)).map((n) => ({ who: n, text: noteFor(n) }));
 
-  const saved = await appendMessages(env, k, [{ who: who, text: text }].concat(notices));
+  const saved = await appendMessages(env, k, [{ who: who, text: text, attachments: attachments }].concat(notices));
   const userMsg = saved[0];
   const savedNotices = saved.slice(1);
 
   if (pending.length) {
     // 사용자의 전송은 즉시 끝내고, 답장은 화면의 3초 폴링이 가져간다.
-    ctx.waitUntil(generateReplies(env, k, who, text, pending, history));
+    ctx.waitUntil(generateReplies(env, k, who, promptText, pending, history));
   }
 
   return json({
@@ -682,6 +818,136 @@ async function apiSend(request, env, ctx) {
     pending: pending,
     mentioned: names,
     auto: asked.auto,
+  });
+}
+
+/* ------------------------------------------------ 첨부 API */
+/**
+ * POST /api/upload
+ *   JSON  { k, name, type, data }   ← data 는 base64 또는 data:...;base64,...
+ *   multipart/form-data             ← k, file
+ * 파일은 ROOM_KV 의 file:{room}:{id} 에 바이트 그대로 저장하고, 이름·형식·크기는 metadata 에 둔다.
+ * 응답 { ok:true, file:{ id, name, type, size, url } }
+ */
+async function apiUpload(request, env) {
+  const ct = (request.headers.get("content-type") || "").toLowerCase();
+  let k = "main";
+  let rawName = "";
+  let rawType = "";
+  let bytes = null;
+
+  try {
+    if (ct.indexOf("multipart/form-data") >= 0) {
+      const form = await request.formData();
+      k = cleanRoom(form.get("k"));
+      const f = form.get("file") || form.get("attachment");
+      if (!f || typeof f === "string" || typeof f.arrayBuffer !== "function") {
+        return json({ ok: false, error: "file is required" }, 400);
+      }
+      rawName = f.name || "";
+      rawType = f.type || "";
+      if (typeof f.size === "number" && f.size > MAX_FILE_BYTES) {
+        return json({ ok: false, error: "파일이 너무 커요 (최대 5MB)", max_bytes: MAX_FILE_BYTES }, 413);
+      }
+      bytes = new Uint8Array(await f.arrayBuffer());
+    } else if (ct.indexOf("application/json") >= 0) {
+      const data = await request.json().catch(() => null);
+      if (!data || typeof data !== "object") return json({ ok: false, error: "JSON 본문을 읽지 못했어요" }, 400);
+      k = cleanRoom(data.k);
+      rawName = data.name || data.filename || "";
+      rawType = data.type || "";
+      const b64 = String(data.data || data.base64 || "")
+        .replace(/^data:[^,]*,/, "")
+        .replace(/\s+/g, "");
+      if (!b64) return json({ ok: false, error: "data(base64) is required" }, 400);
+      // base64 는 원본의 4/3 크기 — 먼저 문자열 길이로 막아 큰 본문을 디코드하지 않는다.
+      if (b64.length > Math.ceil(MAX_FILE_BYTES / 3) * 4 + 32) {
+        return json({ ok: false, error: "파일이 너무 커요 (최대 5MB)", max_bytes: MAX_FILE_BYTES }, 413);
+      }
+      bytes = b64ToBytes(b64);
+    } else {
+      return json({ ok: false, error: "multipart/form-data 또는 application/json 으로 보내 주세요" }, 415);
+    }
+  } catch (err) {
+    return json({ ok: false, error: "업로드 데이터를 읽지 못했어요" }, 400);
+  }
+
+  if (!bytes || !bytes.byteLength) return json({ ok: false, error: "빈 파일은 올릴 수 없어요" }, 400);
+  if (bytes.byteLength > MAX_FILE_BYTES) {
+    return json({ ok: false, error: "파일이 너무 커요 (최대 5MB)", max_bytes: MAX_FILE_BYTES }, 413);
+  }
+
+  const name = cleanFileName(rawName) || "attachment";
+  const type = cleanType(rawType || guessType(name));
+  const id = newFileId();
+  const size = bytes.byteLength;
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  try {
+    await env.ROOM_KV.put(fileKey(k, id), buf, {
+      metadata: { name: name, type: type, size: size, ts: nowIso() },
+      expirationTtl: FILE_TTL_SECONDS,
+    });
+  } catch (err) {
+    const msg = err && err.message ? err.message : "KV 오류";
+    return json({ ok: false, error: "파일을 저장하지 못했어요 (" + msg + ")" }, 500);
+  }
+
+  return json({ ok: true, file: { id: id, name: name, type: type, size: size, url: fileUrl(k, id) } });
+}
+
+/**
+ * GET /api/file?k={room}&id={fileId}
+ * 저장한 바이트를 그대로 내려준다. 이미지는 화면에 바로(inline), 그 밖의 파일은 내려받기(attachment).
+ * 파일 id 에 방 이름을 묶어 두었으므로 다른 방의 id 로는 꺼낼 수 없다.
+ */
+async function apiFile(url, env) {
+  const k = cleanRoom(url.searchParams.get("k"));
+  const id = cleanFileId(url.searchParams.get("id"));
+  if (!id) return json({ ok: false, error: "id is required" }, 400);
+
+  let value = null;
+  let meta = null;
+  try {
+    if (typeof env.ROOM_KV.getWithMetadata === "function") {
+      const res = await env.ROOM_KV.getWithMetadata(fileKey(k, id), "arrayBuffer");
+      if (res && typeof res === "object" && "value" in res) {
+        value = res.value;
+        meta = res.metadata;
+      } else {
+        value = res;
+      }
+    } else {
+      value = await env.ROOM_KV.get(fileKey(k, id), "arrayBuffer");
+    }
+  } catch (e) {
+    value = null;
+  }
+
+  if (!value || !value.byteLength) {
+    return new Response("파일을 찾을 수 없어요. (보관 기간 90일이 지났거나 삭제된 파일)", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...cors() },
+    });
+  }
+
+  const name = cleanFileName((meta && meta.name) || "") || id;
+  const type = cleanType((meta && meta.type) || "application/octet-stream");
+  const inline = INLINE_IMAGE_RE.test(type);
+  const asciiName = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+
+  return new Response(value, {
+    status: 200,
+    headers: {
+      "Content-Type": type,
+      "Content-Length": String(value.byteLength || value.size || 0),
+      "Content-Disposition":
+        (inline ? "inline" : "attachment") +
+        `; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      // 한 번 올린 파일의 내용은 바뀌지 않는다 — 폰에서 다시 받지 않도록 길게 캐시한다.
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff",
+      ...cors(),
+    },
   });
 }
 
@@ -707,7 +973,7 @@ async function aiView(url, env, rawMember) {
       `- 새 글만: GET ${base}/api/msgs?k=${k}&since=${lastId}`,
       "",
       "[최근 대화]",
-      ...(rows.length ? rows.map((m) => `${fmtTime(m.ts)} ${m.who}: ${m.text}`) : ["(아직 메시지가 없습니다)"]),
+      ...(rows.length ? rows.map((m) => `${fmtTime(m.ts)} ${m.who}: ${m.text}${attachmentNote(m.attachments) ? " " + attachmentNote(m.attachments) : ""}`) : ["(아직 메시지가 없습니다)"]),
     ];
     return new Response(lines.join("\n"), {
       headers: { "Content-Type": "text/plain; charset=utf-8", ...cors() },
@@ -720,7 +986,7 @@ async function aiView(url, env, rawMember) {
           (m) =>
             `<div class="line"><span class="t">${esc(fmtTime(m.ts))}</span>` +
             `<span class="who${m.who === name ? " mine" : ""}">${esc(m.who)}</span> · ` +
-            `${esc(m.text)}</div>`
+            `${esc(m.text + (attachmentNote(m.attachments) ? "\n" + attachmentNote(m.attachments) : ""))}</div>`
         )
         .join("")
     : '<div class="empty">아직 메시지가 없습니다. 먼저 말을 걸어 보세요.</div>';

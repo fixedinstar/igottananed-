@@ -29,18 +29,23 @@ v2에서 달라진 점
   GitHub Models 는 2026-07-30 전 고객 대상 완전 종료됐고, Groq 은 키를 쓰지 않아 자리만 차지했다.
     DB_PATH, PORT, DEFAULT_ROOM
 """
+import base64
 import contextlib
 import datetime
+import hashlib
 import html
 import json
+import mimetypes
 import os
 import re
 import sqlite3
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "room.db"))
@@ -49,6 +54,13 @@ DEFAULT_ROOM = os.environ.get("DEFAULT_ROOM", "main")
 MAX_TEXT = 8000
 REPLY_MAX = 2000
 CONTEXT_LIMIT = 15
+
+# 첨부 — Worker(src/worker.js)와 같은 한도. 로컬/Render 에서는 파일을 디스크에 둔다.
+MAX_FILE_BYTES = 5 * 1024 * 1024
+MAX_ATTACHMENTS = 6
+UPLOAD_DIR = os.environ.get("UPLOAD_DIR", os.path.join(BASE_DIR, "uploads"))
+FILE_ID_RE = re.compile(r"^[0-9A-Za-z_-]{8,64}$")
+INLINE_IMAGE_RE = re.compile(r"^image/(png|jpe?g|gif|webp|bmp|avif|heic|heif)$", re.I)
 
 # 방에 참여하는 이름 (자동 응답 AI 4종 포함)
 BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"]
@@ -170,6 +182,10 @@ def init_db():
             """
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_room_id ON messages(room, id)")
+        # 2026-12-06: 사진·파일 첨부 — 예전 DB에는 컬럼이 없으니 있을 때만 더한다.
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
+        if "attachments" not in cols:
+            conn.execute("ALTER TABLE messages ADD COLUMN attachments TEXT")
 
 
 init_db()
@@ -191,23 +207,144 @@ def clean_room(value):
     return (str(value or DEFAULT_ROOM)).strip()[:64] or DEFAULT_ROOM
 
 
-def save_message(room, who, text):
+def save_message(room, who, text, attachments=None):
     ts = now_iso()
+    raw = json.dumps(attachments, ensure_ascii=False) if attachments else None
     with conn_ctx() as conn:
         cur = conn.execute(
-            "INSERT INTO messages(room, who, text, ts) VALUES (?, ?, ?, ?)",
-            (room, who, text, ts),
+            "INSERT INTO messages(room, who, text, ts, attachments) VALUES (?, ?, ?, ?, ?)",
+            (room, who, text, ts, raw),
         )
         mid = cur.lastrowid
-    return {"id": mid, "who": who, "text": text, "ts": ts}
+    msg = {"id": mid, "who": who, "text": text, "ts": ts}
+    if attachments:
+        msg["attachments"] = attachments
+    return msg
+
+
+def msg_from_row(row):
+    msg = {"id": row["id"], "who": row["who"], "text": row["text"], "ts": row["ts"]}
+    try:
+        raw = row["attachments"]
+    except (IndexError, KeyError):
+        raw = None
+    if raw:
+        try:
+            msg["attachments"] = json.loads(raw)
+        except ValueError:
+            pass
+    return msg
+
+
+# ---------------------------------------------------------------- 첨부 파일
+TYPE_BY_EXT = {
+    "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+    "webp": "image/webp", "heic": "image/heic", "heif": "image/heif", "bmp": "image/bmp",
+    "avif": "image/avif", "svg": "image/svg+xml",
+    "pdf": "application/pdf", "txt": "text/plain", "md": "text/markdown", "csv": "text/csv",
+    "json": "application/json", "zip": "application/zip",
+    "hwp": "application/x-hwp", "hwpx": "application/hwp+zip",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ppt": "application/vnd.ms-powerpoint",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "mp3": "audio/mpeg", "m4a": "audio/mp4", "mp4": "video/mp4", "mov": "video/quicktime",
+}
+
+
+def clean_file_name(value):
+    name = str(value or "").replace("\\", "/").split("/")[-1]
+    name = "".join(ch for ch in name if ch not in "\r\n\t" and ord(ch) >= 32 and ord(ch) != 127)
+    return name.strip()[:120]
+
+
+def guess_file_type(name, given=""):
+    t = str(given or "").split(";")[0].strip()[:100]
+    if re.match(r"^[0-9A-Za-z.+-]+/[0-9A-Za-z.+-]+$", t):
+        return t
+    ext = os.path.splitext(name or "")[1].lower().lstrip(".")
+    if ext in TYPE_BY_EXT:
+        return TYPE_BY_EXT[ext]
+    guessed = mimetypes.guess_type(name or "")[0]
+    return guessed or "application/octet-stream"
+
+
+def file_url(room, file_id):
+    return "/api/file?k=" + urllib.parse.quote(room) + "&id=" + urllib.parse.quote(file_id)
+
+
+def room_dir(room):
+    # 방 이름을 그대로 폴더로 쓰면 경로가 새니까 해시를 쓴다.
+    return os.path.join(UPLOAD_DIR, hashlib.sha1(room.encode("utf-8")).hexdigest()[:16])
+
+
+def file_path(room, file_id):
+    return os.path.join(room_dir(room), file_id + ".bin")
+
+
+def meta_path(room, file_id):
+    return os.path.join(room_dir(room), file_id + ".json")
+
+
+def clean_attachments(items, room):
+    """클라이언트가 보낸 첨부 목록을 정리한다. id 모양이 틀린 것은 버리고 url 은 서버가 만든다."""
+    if not isinstance(items, list):
+        return []
+    out = []
+    for a in items[:MAX_ATTACHMENTS]:
+        if not isinstance(a, dict):
+            continue
+        fid = str(a.get("id") or "")
+        if not FILE_ID_RE.match(fid):
+            continue
+        name = clean_file_name(a.get("name")) or fid
+        ftype = guess_file_type(name, a.get("type"))
+        try:
+            size = max(0, min(MAX_FILE_BYTES, int(a.get("size") or 0)))
+        except (TypeError, ValueError):
+            size = 0
+        out.append({"id": fid, "name": name, "type": ftype, "size": size, "url": file_url(room, fid)})
+    return out
+
+
+def attachment_note(attachments):
+    if not attachments:
+        return ""
+    return "[첨부: " + ", ".join(a.get("name") or a.get("id") for a in attachments) + "]"
+
+
+def with_attachment_note(text, attachments):
+    note = attachment_note(attachments)
+    if not note:
+        return text
+    return (text + "\n\n" if text else "") + note
+
+
+def history_line(row):
+    """AI 프롬프트에 넣을 맥락 한 줄 — 첨부가 있던 메시지는 [첨부: 이름] 을 함께 넣는다."""
+    text = row["text"]
+    try:
+        raw = row["attachments"]
+    except (IndexError, KeyError):
+        raw = None
+    if raw:
+        try:
+            note = attachment_note(json.loads(raw))
+        except (TypeError, ValueError):
+            note = ""
+        if note:
+            text += "\n" + note
+    return {"who": row["who"], "text": text}
 
 
 def recent_history(room, limit=CONTEXT_LIMIT):
     with conn_ctx() as conn:
         rows = [
-            {"who": r["who"], "text": r["text"]}
+            history_line(r)
             for r in conn.execute(
-                "SELECT who, text FROM messages WHERE room=? ORDER BY id DESC LIMIT ?",
+                "SELECT who, text, attachments FROM messages WHERE room=? ORDER BY id DESC LIMIT ?",
                 (room, limit),
             )
         ]
@@ -584,9 +721,9 @@ def api_msgs():
 
     with conn_ctx() as conn:
         rows = [
-            dict(r)
+            msg_from_row(r)
             for r in conn.execute(
-                "SELECT id, who, text, ts FROM messages "
+                "SELECT id, who, text, ts, attachments FROM messages "
                 "WHERE room=? AND id>? ORDER BY id ASC LIMIT 300",
                 (room, since),
             )
@@ -622,16 +759,20 @@ def api_send():
     room = clean_room(data.get("k"))
     who = (str(data.get("who") or "연주")).strip()[:32] or "연주"
     text = str(data.get("text") or "").strip()
+    attachments = clean_attachments(data.get("attachments"), room)
 
-    if not text:
-        return jsonify(ok=False, error="text is required"), 400
+    # 글 없이 사진·파일만 보내도 된다(첨부가 있어야 통과).
+    if not text and not attachments:
+        return jsonify(ok=False, error="text or attachments is required"), 400
     text = text[:MAX_TEXT]
 
     # 사람 메시지에만 반응하고, 대화 맥락은 '이 메시지 직전'까지 쓴다.
+    # 첨부만 있고 글이 비면 @멘션이 없는 것과 같이 자동 호출 대상이 답한다.
     names, auto = responders_for(who, text)
     history = recent_history(room) if names else []
+    prompt_text = with_attachment_note(text, attachments)
 
-    msg = save_message(room, who, text)
+    msg = save_message(room, who, text, attachments)
 
     replies, pending = [], []
     for name in names:
@@ -650,11 +791,95 @@ def api_send():
     if pending:
         threading.Thread(
             target=reply_in_background,
-            args=(room, who, text, pending, history),
+            args=(room, who, prompt_text, pending, history),
             daemon=True,
         ).start()
 
     return jsonify(ok=True, msg=msg, replies=replies, pending=pending, mentioned=names, auto=auto)
+
+
+# ---------------------------------------------------------------- 첨부 API
+@app.post("/api/upload")
+def api_upload():
+    """JSON {"k","name","type","data"(base64|data URL)} 또는 multipart/form-data(file)."""
+    room = DEFAULT_ROOM
+    name = ""
+    ctype = ""
+    data = b""
+
+    if request.files:
+        room = clean_room(request.form.get("k"))
+        up = request.files.get("file") or request.files.get("attachment")
+        if not up:
+            return jsonify(ok=False, error="file is required"), 400
+        name = clean_file_name(up.filename)
+        ctype = guess_file_type(name, up.mimetype)
+        data = up.read(MAX_FILE_BYTES + 1)
+    else:
+        payload = request.get_json(silent=True) or {}
+        room = clean_room(payload.get("k"))
+        name = clean_file_name(payload.get("name") or payload.get("filename"))
+        raw = re.sub(r"^data:[^,]*,?", "", str(payload.get("data") or payload.get("base64") or ""))
+        raw = re.sub(r"\s+", "", raw)
+        if not raw:
+            return jsonify(ok=False, error="data(base64) is required"), 400
+        if len(raw) > (MAX_FILE_BYTES // 3 + 1) * 4 + 32:
+            return jsonify(ok=False, error="파일이 너무 커요 (최대 5MB)", max_bytes=MAX_FILE_BYTES), 413
+        try:
+            data = base64.b64decode(raw)
+        except Exception:
+            return jsonify(ok=False, error="base64를 읽지 못했어요"), 400
+        ctype = guess_file_type(name, payload.get("type"))
+
+    if not data:
+        return jsonify(ok=False, error="빈 파일은 올릴 수 없어요"), 400
+    if len(data) > MAX_FILE_BYTES:
+        return jsonify(ok=False, error="파일이 너무 커요 (최대 5MB)", max_bytes=MAX_FILE_BYTES), 413
+
+    name = name or "attachment"
+    file_id = uuid.uuid4().hex
+    os.makedirs(room_dir(room), exist_ok=True)
+    with open(file_path(room, file_id), "wb") as fh:
+        fh.write(data)
+    with open(meta_path(room, file_id), "w", encoding="utf-8") as fh:
+        json.dump({"name": name, "type": ctype, "size": len(data), "ts": now_iso()}, fh, ensure_ascii=False)
+
+    return jsonify(
+        ok=True,
+        file={"id": file_id, "name": name, "type": ctype, "size": len(data), "url": file_url(room, file_id)},
+    )
+
+
+@app.get("/api/file")
+def api_file():
+    room = clean_room(request.args.get("k"))
+    file_id = request.args.get("id") or ""
+    if not FILE_ID_RE.match(file_id):
+        return jsonify(ok=False, error="id is required"), 400
+
+    path = file_path(room, file_id)
+    if not os.path.isfile(path):
+        return Response(
+            "파일을 찾을 수 없어요. (삭제된 파일)",
+            status=404,
+            content_type="text/plain; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    meta = {}
+    try:
+        with open(meta_path(room, file_id), encoding="utf-8") as fh:
+            meta = json.load(fh)
+    except (OSError, ValueError):
+        pass
+
+    name = clean_file_name(meta.get("name")) or file_id
+    ctype = guess_file_type(name, meta.get("type"))
+    inline = bool(INLINE_IMAGE_RE.match(ctype))
+    resp = send_file(path, mimetype=ctype, as_attachment=not inline, download_name=name, conditional=True)
+    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 # ---------------------------------------------------------------- AI view
@@ -727,7 +952,7 @@ def ai_view(member):
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT id, who, text, ts FROM messages WHERE room=? "
+                "SELECT id, who, text, ts, attachments FROM messages WHERE room=? "
                 "ORDER BY id DESC LIMIT 40",
                 (room,),
             )
@@ -750,7 +975,7 @@ def ai_view(member):
         if not rows:
             lines.append("(아직 메시지가 없습니다)")
         for r in rows:
-            lines.append(f"{fmt_time(r['ts'])} {r['who']}: {r['text']}")
+            lines.append(f"{fmt_time(r['ts'])} {r['who']}: {history_line(r)['text']}")
         return Response("\n".join(lines), content_type="text/plain; charset=utf-8")
 
     parts = []
@@ -762,7 +987,7 @@ def ai_view(member):
         parts.append(
             f'<div class="line"><span class="t">{html.escape(fmt_time(r["ts"]))}</span>'
             f'<span class="{cls}">{who}</span> · '
-            f'<span id="m{r["id"]}">{html.escape(r["text"])}</span></div>'
+            f'<span id="m{r["id"]}">{html.escape(history_line(r)["text"])}</span></div>'
         )
 
     base = request.url_root.rstrip("/")

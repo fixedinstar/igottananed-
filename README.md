@@ -9,11 +9,11 @@ PC 브라우저에서 편하게 길게 쓰고, **부른 무료 AI가 방에서 �
   - 2026-12-04: `@태그` 없이 말해도 켜진 무료 AI가 함께 답하도록 변경(태그를 풀어 달라는 요청). `@`멘션이 하나라도 있으면 지목된 AI만 답함
   - 2026-12-04: `@코히어`(Cohere Command A, Trial 키)와 `@클라우드플레어`(Cloudflare Workers AI, 바인딩) 추가
   - 2026-12-04: `@클플`을 `@클라우드플레어`로 이름 변경(연주 님 요청). 예전 `@클플`·`@클웨`·`@클페`·`@workersai`도 그대로 인식되고, 예전 이름으로 남은 대화는 참여자 목록에 중복으로 뜨지 않습니다
-  - 2026-12-04: `@그록`(Groq)과 `@깃허브`(GitHub Models)를 방에서 정리
+  - 2026-12-06: **사진·파일 첨부** — 입력창 옆 📎 로 사진/파일을 붙이고(말 없이 첨부만도 가능), 이미지는 방에 바로 보이고 눌러서 크게 봄. 파일 하나 5MB까지, 90일 보관
   - 키가 없어도 500 오류 없이 방에 짧은 안내만 남김
   - 전송은 즉시 끝나고 답장은 화면의 3초 폴링이 받아감
   - 헤더·드로어에 어떤 AI 키가 켜져 있는지 표시 (키 값은 절대 노출하지 않음)
-- **아직 없음**: 로그인, 파일 첨부, 푸시 알림(앱을 완전히 닫아 둔 상태의 실시간 알림)
+- **아직 없음**: 로그인, 푸시 알림(앱을 완전히 닫아 둔 상태의 실시간 알림)
 
 ## 파일 구조
 
@@ -55,6 +55,7 @@ python3 server.py
 | 안 읽은 메시지 | 보고 있지 않거나 위로 올려 둔 사이 온 새 글이 있으면 탭 제목 `(3) AI 협업실`, 입력창 위 `↓ 새 메시지 3개` 배지, 홈 화면 아이콘 숫자 배지(iOS 16.4+ 홈 화면 웹앱·안드로이드 크롬)에 함께 표시. 배지를 누르거나 맨 아래로 내리면 0으로 초기화 |
 | 초대/호출 링크 | 오른쪽 위 🔗 버튼 → AI별 읽기 링크·API 주소 복사 |
 | 테마 | 🌙/☀️ 버튼, 첫 방문엔 기기 설정을 따름 |
+| 사진·파일 첨부 | 입력창 옆 📎 — 사진 보관함/카메라/파일에서 고름(한 번에 6개, 파일 하나 5MB까지). 1.5MB 넘는 사진은 올리기 전에 긴 변 1600px JPEG로 줄여 폰에서 빠르게 올라감. 붙인 것은 입력창 위 미리보기 칩의 ✕ 로 빼고, 글 없이 첨부만 보내도 됨. 이미지는 방에 바로 보이고 누르면 크게 열림, 그 밖의 파일은 이름·크기가 붙은 내려받기 칩 |
 | 방 키 | 드로어에서 변경. 키가 다르면 완전히 다른 방 |
 
 ## 무료 AI 4종 켜기
@@ -235,6 +236,43 @@ curl -X POST http://localhost:8000/api/send \
 - `replies`: 바로 저장된 안내 메시지(키 없는 AI) — 화면이 즉시 그림
 - `pending`: 답장을 만들고 있는 AI — 화면은 "답장 작성 중…" 표시 후 3초 폴링으로 수신
 - `application/x-www-form-urlencoded`도 허용
+
+**첨부와 함께 보내기** — `attachments`에 `/api/upload`가 준 파일을(필요한 `id`·`name`·`type`·`size`만) 넣습니다. 첨부가 있으면 `text`가 비어 있어도 됩니다(둘 다 없으면 400).
+
+```bash
+curl -X POST https://igottanamed.fixedinstar.workers.dev/api/send \
+  -H 'Content-Type: application/json' \
+  -d '{"k":"main","who":"연주","text":"","attachments":[{"id":"5f0c...","name":"shot.png","type":"image/png","size":12345}]}'
+```
+
+- `msg.attachments`에 정리된 목록이 저장됩니다(`url`은 서버가 방 이름으로 다시 만듭니다)
+- AI를 부를 때는 프롬프트에 `[첨부: shot.png]` 한 줄이 함께 들어갑니다 — AI는 파일 내용 자체는 볼 수 없고 이름만 압니다
+- 한 메시지에 최대 6개까지 저장합니다
+
+### `POST /api/upload`
+
+사진·파일을 방에 올립니다. JSON(base64)과 multipart 둘 다 됩니다.
+
+```bash
+curl -X POST http://localhost:8000/api/upload \
+  -H 'Content-Type: application/json' \
+  -d '{"k":"main","name":"shot.png","type":"image/png","data":"data:image/png;base64,iVBORw0..."}'
+# 또는
+curl -X POST http://localhost:8000/api/upload -F k=main -F file=@shot.png
+```
+
+```json
+{ "ok": true, "file": { "id": "5f0c...", "name": "shot.png", "type": "image/png", "size": 12345,
+  "url": "/api/file?k=main&id=5f0c..." } }
+```
+
+- 파일 하나 **5MB**까지. 넘으면 `413`과 `{"ok":false,"error":"파일이 너무 커요 (최대 5MB)"}`
+- Worker 판은 KV(`file:{방}:{id}`, 90일 뒤 자동 삭제), Flask 판은 `uploads/` 폴더에 둡니다
+- 보내는 파일 이름은 경로를 떼고 120자로 줄여 저장합니다
+
+### `GET /api/file?k=<방키>&id=<파일 id>`
+
+올린 바이트를 그대로 돌려줍니다. 이미지(png·jpeg·gif·webp·bmp·avif·heic)는 `Content-Disposition: inline`으로 화면에 바로, 그 밖의 파일(pdf·hwp·zip 등)은 `attachment`로 내려받습니다. svg는 스크립트가 들어갈 수 있어 내려받기로만 줍니다. 응답에는 `Cache-Control: public, max-age=31536000, immutable`과 `X-Content-Type-Options: nosniff`가 붙고, 파일 id는 방에 묶여 있어 다른 방에서는 꺼낼 수 없습니다(404).
 
 ### `GET /ai/<멤버>?k=<방키>`
 

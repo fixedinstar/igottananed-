@@ -188,6 +188,40 @@
   .send:disabled{opacity:.45; cursor:default}
   .send:not(:disabled):hover{filter:brightness(1.06)}
 
+  /* ---------- attachments ---------- */
+  .sr-only{position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0}
+  .attach-btn{
+    width:34px; height:34px; border-radius:10px; display:grid; place-items:center; font-size:16px;
+    color:var(--sub); border:1px solid var(--line); background:var(--surface-2); flex:0 0 auto;
+    transition:border-color .15s, color .15s;
+  }
+  .attach-btn:hover{color:var(--accent); border-color:color-mix(in srgb, var(--accent) 45%, var(--line))}
+  .attach-btn:disabled{opacity:.45}
+  .attach-row{display:flex; flex-wrap:wrap; gap:6px; padding:1px 0 8px}
+  .attach-row:empty{display:none}
+  .attach-chip{
+    display:flex; align-items:center; gap:7px; max-width:100%; padding:4px 6px 4px 4px;
+    border:1px solid var(--line); background:var(--surface-2); border-radius:11px; font-size:12px; color:var(--sub);
+  }
+  .attach-chip .thumb{width:34px; height:34px; border-radius:8px; object-fit:cover; display:block; background:var(--bg); flex:0 0 34px}
+  .attach-chip .ico{width:34px; height:34px; border-radius:8px; display:grid; place-items:center; background:var(--bg); font-size:15px; flex:0 0 34px}
+  .attach-chip .an{max-width:min(46vw, 170px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text)}
+  .attach-chip .as{font-size:10.5px; color:var(--faint); flex:0 0 auto}
+  .attach-chip .rm{width:22px; height:22px; border-radius:50%; display:grid; place-items:center; font-size:12px; color:var(--sub); background:var(--surface); border:1px solid var(--line); flex:0 0 auto}
+  .attach-chip .rm:hover{color:var(--accent); border-color:var(--accent)}
+  .atts{display:flex; flex-direction:column; gap:6px; margin-top:6px; min-width:0}
+  .atts a.img{display:block; line-height:0; border-radius:12px; overflow:hidden}
+  .atts img{max-width:min(300px, 100%); max-height:300px; border-radius:12px; display:block; border:1px solid var(--line); background:var(--bg)}
+  .atts a.file{
+    display:flex; align-items:center; gap:8px; padding:7px 10px; border:1px solid var(--line); border-radius:11px;
+    background:var(--surface); text-decoration:none; color:var(--text); font-size:12.5px; max-width:100%;
+  }
+  .atts a.file:hover{border-color:color-mix(in srgb, var(--accent) 45%, var(--line))}
+  .atts a.file .ico{font-size:15px; flex:0 0 auto}
+  .atts a.file .nm{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
+  .atts a.file .sz{color:var(--faint); font-size:10.5px; flex:0 0 auto}
+  @media (max-width: 520px){ .atts img{max-width:min(240px, 74vw); max-height:240px} }
+
   .thinking{
     display:flex; align-items:center; gap:8px; max-width:820px; margin:0 auto 8px; padding:0 4px;
     font-size:11.5px; color:var(--sub);
@@ -340,8 +374,11 @@
         </div>
         <div class="mentions" id="mentions"></div>
         <div class="box">
+          <div class="attach-row" id="attachRow"></div>
           <textarea id="input" rows="1" placeholder="메시지를 입력하세요. 태그 없이 말하면 켜진 무료 AI가 함께 답해요 (@로 한 명만 부를 수도 있어요)"></textarea>
           <div class="box-foot">
+            <button class="attach-btn" id="attachBtn" type="button" aria-label="사진·파일 첨부" title="사진·파일 첨부">📎</button>
+            <input class="sr-only" type="file" id="fileInput" multiple accept="image/*,application/pdf,.txt,.csv,.md,.json,.zip,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.ppt,.pptx">
             <div class="sender"><span class="sender-lbl">보내는 사람</span>
               <select id="sender">
                 <option>연주</option><option>피클</option><option>제미나이</option>
@@ -435,6 +472,13 @@
   const aiInfo = {};
   const pendingAI = new Map();
 
+  /* ---------- 첨부 ---------- */
+  const MAX_FILE_BYTES = 5 * 1024 * 1024;   // 서버(/api/upload)와 같은 한도
+  const MAX_ATTACHMENTS = 6;
+  const COMPRESS_OVER = 1.5 * 1024 * 1024;  // 이보다 큰 사진은 올리기 전에 줄인다(폰 업로드가 빠르고 안정적)
+  const pendingFiles = [];                  // 아직 안 보낸 첨부 { key, name, type, size, blob, isImage, previewUrl, uploaded }
+  let uploading = false;
+
   const log = $("#log");
   const logInner = $("#logInner");
   const input = $("#input");
@@ -519,6 +563,50 @@
     toast._t = setTimeout(() => t.classList.remove("on"), 2200);
   }
 
+  /* ---------- 첨부 그리기 ---------- */
+  const fmtBytes = n => {
+    const b = Number(n) || 0;
+    if (b < 1024) return b + "B";
+    if (b < 1024 * 1024) return (b / 1024).toFixed(b < 10240 ? 1 : 0) + "KB";
+    return (b / 1024 / 1024).toFixed(1) + "MB";
+  };
+  const isImageAttachment = a => /^image\//i.test(a && a.type || "") && !/svg/i.test((a && a.type) || "");
+
+  function renderAttachments(list){
+    if (!Array.isArray(list) || !list.length) return null;
+    const box = document.createElement("div");
+    box.className = "atts";
+    list.forEach(a => {
+      if (!a || !a.url) return;
+      if (isImageAttachment(a)){
+        const link = document.createElement("a");
+        link.className = "img";
+        link.href = a.url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        const img = document.createElement("img");
+        img.src = a.url;
+        img.alt = a.name || "첨부 사진";
+        img.loading = "lazy";
+        img.decoding = "async";
+        link.appendChild(img);
+        box.appendChild(link);
+      } else {
+        const link = document.createElement("a");
+        link.className = "file";
+        link.href = a.url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        const ico = document.createElement("span"); ico.className = "ico"; ico.textContent = "📄";
+        const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = a.name || "파일";
+        const sz = document.createElement("span"); sz.className = "sz"; sz.textContent = a.size ? fmtBytes(a.size) : "";
+        link.append(ico, nm, sz);
+        box.appendChild(link);
+      }
+    });
+    return box.childNodes.length ? box : null;
+  }
+
   /* ---------- render ---------- */
   let lastDay = "";
   let lastWho = "";
@@ -547,7 +635,7 @@
 
     const el = document.createElement("div");
     el.className = "msg" + (grouped ? "" : " grp") + (m.who === "연주" ? " mine" : "");
-    if (/@(피클|챗GPT|클로드|제미나이|오픈라우터|오픈|코히어|cohere|클라우드플레어|클플|클웨|클페|workersai|다같이|gemini|openrouter|all)/i.test(m.text)) el.classList.add("mention");
+    if (/@(피클|챗GPT|클로드|제미나이|오픈라우터|오픈|코히어|cohere|클라우드플레어|클플|클웨|클페|workersai|다같이|gemini|openrouter|all)/i.test(m.text || "")) el.classList.add("mention");
     el.dataset.who = m.who;
 
     const av = document.createElement("div");
@@ -571,9 +659,11 @@
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = m.text;
+    bubble.textContent = m.text || "";
 
     body.append(meta, bubble);
+    const atts = renderAttachments(m.attachments);
+    if (atts) body.appendChild(atts);
     el.append(av, body);
     logInner.appendChild(el);
 
@@ -742,19 +832,213 @@
   }
   function hideEmpty(){ const e = $("#empty"); if (e) e.remove(); }
 
+  /* ---------- 첨부 고르기 · 줄이기 · 올리기 ---------- */
+  const attachRow = $("#attachRow");
+  const fileInput = $("#fileInput");
+  const attachBtn = $("#attachBtn");
+
+  function loadBitmap(file){
+    if (window.createImageBitmap) return createImageBitmap(file);
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("image decode")); };
+      img.src = url;
+    });
+  }
+
+  // 폰 스크린샷·사진이 크면 올리는 데 오래 걸리고 실패하기 쉬워서,
+  // 1.5MB가 넘으면 긴 변 1600px JPEG(품질 0.85)로 줄인다.
+  async function shrinkImage(file){
+    if (!/^image\//i.test(file.type) || /gif|svg/i.test(file.type)) return file;
+    if (file.size <= COMPRESS_OVER) return file;
+    try {
+      const bmp = await loadBitmap(file);
+      const w0 = bmp.width || bmp.naturalWidth || 0;
+      const h0 = bmp.height || bmp.naturalHeight || 0;
+      if (!w0 || !h0) return file;
+      const scale = Math.min(1, 1600 / Math.max(w0, h0));
+      const w = Math.max(1, Math.round(w0 * scale));
+      const h = Math.max(1, Math.round(h0 * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const cx = canvas.getContext("2d");
+      if (!cx) return file;
+      cx.fillStyle = "#fff"; // 투명 PNG를 JPEG로 바꿀 때 검게 죽지 않게
+      cx.fillRect(0, 0, w, h);
+      cx.drawImage(bmp, 0, 0, w, h);
+      if (bmp.close) bmp.close();
+      const blob = await new Promise(res => canvas.toBlob(res, "image/jpeg", 0.85));
+      if (!blob || blob.size >= file.size) return file;
+      const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+      return new File([blob], name, { type: "image/jpeg" });
+    } catch (e){
+      return file; // HEIC 등 브라우저가 못 읽는 사진은 원본 그대로
+    }
+  }
+
+  function addFiles(list){
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    files.forEach(f => {
+      if (pendingFiles.length >= MAX_ATTACHMENTS){ toast("첨부는 한 번에 " + MAX_ATTACHMENTS + "개까지예요"); return; }
+      const item = {
+        key: "f" + Date.now() + Math.random().toString(36).slice(2, 7),
+        name: f.name || "첨부",
+        type: f.type || "",
+        size: f.size || 0,
+        blob: f,
+        isImage: /^image\//i.test(f.type || ""),
+        previewUrl: "",
+        uploaded: null,
+      };
+      pendingFiles.push(item);
+      renderAttachRow();
+      shrinkImage(f).then(small => {
+        if (small === f || pendingFiles.indexOf(item) < 0) return;
+        item.blob = small;
+        item.name = small.name;
+        item.type = small.type;
+        item.size = small.size;
+        item.isImage = true;
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        item.previewUrl = URL.createObjectURL(small);
+        renderAttachRow();
+        updateCount();
+      }).catch(() => {});
+    });
+    updateCount();
+  }
+
+  function removeFile(key){
+    const i = pendingFiles.findIndex(x => x.key === key);
+    if (i < 0) return;
+    const it = pendingFiles[i];
+    if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
+    pendingFiles.splice(i, 1);
+    renderAttachRow();
+    updateCount();
+  }
+
+  function clearFiles(){
+    pendingFiles.forEach(it => { if (it.previewUrl) URL.revokeObjectURL(it.previewUrl); });
+    pendingFiles.length = 0;
+    renderAttachRow();
+    updateCount();
+  }
+
+  function renderAttachRow(){
+    if (!attachRow) return;
+    attachRow.textContent = "";
+    pendingFiles.forEach(it => {
+      const chip = document.createElement("div");
+      chip.className = "attach-chip";
+      if (it.isImage){
+        if (!it.previewUrl) it.previewUrl = URL.createObjectURL(it.blob);
+        const img = document.createElement("img");
+        img.className = "thumb";
+        img.src = it.previewUrl;
+        img.alt = it.name;
+        chip.appendChild(img);
+      } else {
+        const ico = document.createElement("span");
+        ico.className = "ico";
+        ico.textContent = "📄";
+        chip.appendChild(ico);
+      }
+      const nm = document.createElement("span");
+      nm.className = "an"; nm.textContent = it.name;
+      const sz = document.createElement("span");
+      sz.className = "as"; sz.textContent = fmtBytes(it.size);
+      const rm = document.createElement("button");
+      rm.type = "button"; rm.className = "rm"; rm.textContent = "✕";
+      rm.setAttribute("aria-label", it.name + " 첨부 빼기");
+      rm.addEventListener("click", () => removeFile(it.key));
+      chip.append(nm, sz, rm);
+      attachRow.appendChild(chip);
+    });
+  }
+
+  if (attachBtn && fileInput){
+    attachBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => { addFiles(fileInput.files); fileInput.value = ""; });
+  }
+  // 데스크톱: 입력창 위로 사진·파일을 끌어다 놓아도 붙게
+  (function enableDrop(){
+    const boxEl = $(".box");
+    if (!boxEl) return;
+    ["dragenter", "dragover"].forEach(ev => boxEl.addEventListener(ev, e => {
+      e.preventDefault();
+      boxEl.style.borderColor = "var(--accent)";
+    }));
+    ["dragleave", "drop"].forEach(ev => boxEl.addEventListener(ev, e => {
+      e.preventDefault();
+      boxEl.style.borderColor = "";
+    }));
+    boxEl.addEventListener("drop", e => {
+      if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+    });
+  })();
+
+  function readAsDataURL(blob){
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("read failed"));
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  // 한 파일을 /api/upload 로 올리고 { id, name, type, size, url } 을 돌려준다.
+  // 한번 올린 결과는 item.uploaded 에 두어, 전송만 실패했을 때 다시 올리지 않는다.
+  async function uploadOne(item){
+    if (item.uploaded) return item.uploaded;
+    if (item.blob.size > MAX_FILE_BYTES) throw new Error("FILE_TOO_BIG");
+    const data = await readAsDataURL(item.blob);
+    const r = await fetch("/api/upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ k: roomKey, name: item.name, type: item.type, data }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok || !d.file) throw new Error(d.error || ("HTTP " + r.status));
+    item.uploaded = d.file;
+    return d.file;
+  }
+
   /* ---------- send ---------- */
   async function send(){
     const text = input.value.trim();
-    if (!text) return;
+    if (uploading) return;
+    if (!text && !pendingFiles.length) return;
     const who = senderSel.value;
+    const files = pendingFiles.slice();
     sendBtn.disabled = true;
     markRead(); // 내가 말을 걸었으니 새 메시지 배지는 내린다
 
     try {
+      const attachments = [];
+      if (files.length){
+        uploading = true;
+        if (attachBtn) attachBtn.disabled = true;
+        for (let i = 0; i < files.length; i++){
+          sendBtn.textContent = "올리는 중 " + (i + 1) + "/" + files.length;
+          try {
+            attachments.push(await uploadOne(files[i]));
+          } catch (err){
+            const m = String((err && err.message) || "");
+            toast(m === "FILE_TOO_BIG" ? "첨부는 파일 하나에 5MB까지예요" : "첨부를 올리지 못했어요. 연결을 확인해 주세요.");
+            return;
+          }
+        }
+        sendBtn.textContent = "전송 중…";
+      }
+
       const r = await fetch("/api/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ k: roomKey, who, text })
+        body: JSON.stringify({ k: roomKey, who, text, attachments })
       });
       const d = await r.json();
       if (!d.ok) throw new Error(d.error || "전송 실패");
@@ -770,13 +1054,17 @@
         addPending(d.pending);
         setTimeout(() => load(false), 1200);
       }
+      clearFiles();
       input.value = "";
       autoGrow(true);
       updateCount();
     } catch (e){
       toast("전송하지 못했어요. 연결을 확인해 주세요.");
     } finally {
-      sendBtn.disabled = input.value.trim() === "";
+      uploading = false;
+      if (attachBtn) attachBtn.disabled = false;
+      sendBtn.textContent = "전송";
+      sendBtn.disabled = input.value.trim() === "" && pendingFiles.length === 0;
       input.focus();
     }
   }
@@ -810,7 +1098,7 @@
   function updateCount(){
     const n = input.value.length;
     $("#charCount").textContent = n > 0 ? n + "자" : "";
-    sendBtn.disabled = n === 0;
+    if (!uploading) sendBtn.disabled = n === 0 && pendingFiles.length === 0;
   }
 
   input.addEventListener("compositionstart", () => { composing = true; });
