@@ -42,6 +42,8 @@
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
+// 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
+const BUILD = "2026-12-06-attach-2";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -162,6 +164,7 @@ export default {
           ok: true,
           now: nowIso(),
           version: "2",
+          build: BUILD,
           known_ais: PROVIDER_ORDER.slice(),
           configured_ais: configuredAis(env),
           max_file_bytes: MAX_FILE_BYTES,
