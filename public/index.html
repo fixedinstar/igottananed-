@@ -572,6 +572,49 @@
   };
   const isImageAttachment = a => /^image\//i.test(a && a.type || "") && !/svg/i.test((a && a.type) || "");
 
+  /* ---------- 파일 내려받기 ----------
+     예전에는 target="_blank" 로 새 탭을 열어 내려받았는데, 아이폰 홈 화면 앱(PWA)·웹뷰에서는
+     새 탭이 막혀 빈 탭만 남고 파일이 저장되지 않았다. 그래서 주소를 fetch 해서 Blob 을 만들고
+     <a download> 로 저장한다(PC 브라우저·안드로이드·아이폰 사파리 모두 이 방식이 통한다).
+     fetch 가 막히는 환경이면 첨부 주소로 그대로 이동한다 — 응답이 attachment 라 화면은 그대로 남는다. */
+  let savingFile = false;
+  async function saveAttachment(url, name){
+    const fname = name || "file";
+    if (savingFile) return;
+    savingFile = true;
+    toast("내려받는 중… " + fname);
+    try {
+      const res = await fetch(url, { credentials: "same-origin", cache: "force-cache" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const blob = await res.blob();
+      if (!blob.size) throw new Error("빈 파일");
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = fname;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { a.remove(); URL.revokeObjectURL(objUrl); }, 60000);
+      toast("저장했어요 · " + fname);
+    } catch (err) {
+      // Blob 저장이 막히는 환경 — 첨부 주소로 이동해도 Content-Disposition: attachment 라 내려받기로 처리된다.
+      try {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fname;
+        a.rel = "noopener";
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch (e2) { location.href = url; }
+    } finally {
+      setTimeout(() => { savingFile = false; }, 1000);
+    }
+  }
+
   function renderAttachments(list){
     if (!Array.isArray(list) || !list.length) return null;
     const box = document.createElement("div");
@@ -595,8 +638,13 @@
         const link = document.createElement("a");
         link.className = "file";
         link.href = a.url;
-        link.target = "_blank";
+        // download 속성 + 새 탭 없음 — 아이폰 앱·PWA 에서도 클릭이 실제 저장으로 이어진다.
+        link.download = a.name || "file";
         link.rel = "noopener";
+        link.addEventListener("click", e => {
+          e.preventDefault();
+          saveAttachment(a.url, a.name || "file");
+        });
         const ico = document.createElement("span"); ico.className = "ico"; ico.textContent = "📄";
         const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = a.name || "파일";
         const sz = document.createElement("span"); sz.className = "sz"; sz.textContent = a.size ? fmtBytes(a.size) : "";

@@ -43,7 +43,7 @@
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
-const BUILD = "2026-12-06-attach-3";
+const BUILD = "2026-12-06-attach-4";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -158,7 +158,7 @@ export default {
       if (path === "/api/status" && request.method === "GET") return await apiStatus(url, env);
       if (path === "/api/send" && request.method === "POST") return await apiSend(request, env, ctx);
       if (path === "/api/upload" && request.method === "POST") return await apiUpload(request, env);
-      if (path === "/api/file" && request.method === "GET") return await apiFile(url, env);
+      if (path === "/api/file" && request.method === "GET") return await apiFile(request, env);
       if (path === "/health") {
         return json({
           ok: true,
@@ -906,7 +906,8 @@ async function apiUpload(request, env) {
  * 저장한 바이트를 그대로 내려준다. 이미지는 화면에 바로(inline), 그 밖의 파일은 내려받기(attachment).
  * 파일 id 에 방 이름을 묶어 두었으므로 다른 방의 id 로는 꺼낼 수 없다.
  */
-async function apiFile(url, env) {
+async function apiFile(request, env) {
+  const url = new URL(request.url);
   const k = cleanRoom(url.searchParams.get("k"));
   const id = cleanFileId(url.searchParams.get("id"));
   if (!id) return json({ ok: false, error: "id is required" }, 400);
@@ -940,19 +941,58 @@ async function apiFile(url, env) {
   const type = cleanType((meta && meta.type) || "application/octet-stream");
   const inline = INLINE_IMAGE_RE.test(type);
   const asciiName = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  const total = value.byteLength || value.size || 0;
+
+  const baseHeaders = {
+    "Content-Type": type,
+    "Content-Disposition":
+      (inline ? "inline" : "attachment") +
+      `; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    // 한 번 올린 파일의 내용은 바뀌지 않는다 — 폰에서 다시 받지 않도록 길게 캐시한다.
+    "Cache-Control": "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
+    "Accept-Ranges": "bytes",
+    ...cors(),
+  };
+
+  // 조각 내려받기(Range) — 피클 미니앱은 한 번에 192KB까지만 받을 수 있어서,
+  // 미니앱 페이지가 이 주소를 나눠 받아 Blob 으로 붙인다.
+  const rangeHeader = (request.headers.get("Range") || "").trim();
+  const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+  if (m && (m[1] !== "" || m[2] !== "")) {
+    let start = m[1] === "" ? null : parseInt(m[1], 10);
+    let end = m[2] === "" ? null : parseInt(m[2], 10);
+    if (start === null) {
+      // bytes=-N : 마지막 N 바이트
+      start = Math.max(0, total - (end || 0));
+      end = total - 1;
+    } else if (end === null || end >= total) {
+      end = total - 1;
+    }
+    if (start > end || start >= total) {
+      return new Response("", {
+        status: 416,
+        headers: { "Content-Range": `bytes */${total}`, "X-File-Size": String(total), ...cors() },
+      });
+    }
+    const slice = value.slice(start, end + 1);
+    return new Response(slice, {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        "Content-Range": `bytes ${start}-${end}/${total}`,
+        "Content-Length": String(end - start + 1),
+        "X-File-Size": String(total),
+      },
+    });
+  }
 
   return new Response(value, {
     status: 200,
     headers: {
-      "Content-Type": type,
-      "Content-Length": String(value.byteLength || value.size || 0),
-      "Content-Disposition":
-        (inline ? "inline" : "attachment") +
-        `; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(name)}`,
-      // 한 번 올린 파일의 내용은 바뀌지 않는다 — 폰에서 다시 받지 않도록 길게 캐시한다.
-      "Cache-Control": "public, max-age=31536000, immutable",
-      "X-Content-Type-Options": "nosniff",
-      ...cors(),
+      ...baseHeaders,
+      "Content-Length": String(total),
+      "X-File-Size": String(total),
     },
   });
 }
