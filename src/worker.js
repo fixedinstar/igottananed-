@@ -839,7 +839,9 @@ async function apiUpload(request, env) {
   try {
     if (ct.indexOf("multipart/form-data") >= 0) {
       const form = await request.formData();
-      k = cleanRoom(form.get("k"));
+      // k 는 글자 필드여야 한다 — 파일 파트로 오면 방 이름으로 쓰지 않는다.
+      const kField = form.get("k");
+      k = cleanRoom(typeof kField === "string" ? kField : "");
       const f = form.get("file") || form.get("attachment");
       if (!f || typeof f === "string" || typeof f.arrayBuffer !== "function") {
         return json({ ok: false, error: "file is required" }, 400);
