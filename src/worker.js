@@ -44,11 +44,13 @@
  *   대신 각 AI가 공급사 무료 한도(HTTP 429·RESOURCE_EXHAUSTED·뉴런 소진 등)에 걸려
  *   답하지 못할 때 자기 이름으로 마지막 안내를 남긴다 — 사람 말투로, 언제 다시 부르면 되는지와 함께.
  *   한도가 아닌 오류(키·네트워크·타임아웃)는 예전처럼 원인 문구를 남긴다.
+ *   또 한도로 빠졌다 돌아온 AI는 자기가 마지막으로 말한 시점부터의 대화를 다시 읽고 답한다
+ *   (historyFor — 안전 상한 100개·20,000자 안에서, 넘는 앞부분은 생략 안내를 붙임).
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
-const BUILD = "2026-12-07-quota-msg-1";
+const BUILD = "2026-12-07-quota-msg-2";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -59,6 +61,10 @@ const MAX_MSGS = 400;
 const MAX_TEXT = 8000;
 const REPLY_MAX = 2000;
 const CONTEXT_LIMIT = 15;
+// 한 AI가 한 번에 읽는 대화의 안전 상한 — 무료 모델의 요청 크기와 타임아웃을 넘기지 않게.
+// 빠진 시점이 이보다 앞이면 그 이전은 생략하고, 생략했다는 안내를 앞에 붙인다.
+const HISTORY_MAX_MSGS = 100;
+const HISTORY_MAX_CHARS = 20000;
 // 첨부 — 무료 KV(1GB)와 폰 업로드 속도를 같이 생각한 값
 const MAX_FILE_BYTES = 5 * 1024 * 1024;          // 첨부 하나 최대 5MB
 const MAX_ATTACHMENTS = 6;                       // 메시지 하나에 붙일 수 있는 첨부 수
@@ -460,6 +466,52 @@ function noteFor(name) {
   return `아직 ${PROVIDERS[name].keyEnv}가 설정되지 않아 답장할 수 없어요.`;
 }
 
+/* ------------------------------------------------ 읽을 대화 고르기 */
+/**
+ * 한 AI가 이번에 읽을 대화. 한도로 빠졌다 돌아왔을 때 자기가 빠진 시점부터 다 읽게 한다.
+ *  - 자기 마지막 발언이 있으면 거기서부터 끝까지 (단 최소 최근 CONTEXT_LIMIT 개는 보장)
+ *  - 한 번도 발언한 적이 없으면 처음부터
+ *  - 무료 모델이 감당할 수 있게 HISTORY_MAX_MSGS 개·HISTORY_MAX_CHARS 자 상한을 두고,
+ *    넘으면 오래된 것부터 빠뜨리되 앞부분을 생략했다는 안내를 붙인다.
+ */
+function historyFor(name, all) {
+  const n = Array.isArray(all) ? all.length : 0;
+  if (!n) return [];
+  let last = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    if (all[i] && all[i].who === name) {
+      last = i;
+      break;
+    }
+  }
+  let start = last < 0 ? 0 : Math.min(Math.max(0, n - CONTEXT_LIMIT), last);
+
+  let rows = all.slice(start);
+  let cut = 0; // 앞에서 몇 개를 생략했는지
+  if (rows.length > HISTORY_MAX_MSGS) {
+    cut += rows.length - HISTORY_MAX_MSGS;
+    rows = rows.slice(-HISTORY_MAX_MSGS);
+  }
+  let total = 0;
+  let keepFrom = 0;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const len = String((rows[i] && rows[i].text) || "").length + 12;
+    if (total + len > HISTORY_MAX_CHARS && i < rows.length - 1) {
+      keepFrom = i + 1;
+      break;
+    }
+    total += len;
+  }
+  if (keepFrom > 0) {
+    cut += keepFrom;
+    rows = rows.slice(keepFrom);
+  }
+  if (cut > 0) {
+    rows = [{ who: "(안내)", text: `대화가 길어 앞의 ${cut}개는 생략했어요.` }].concat(rows);
+  }
+  return rows;
+}
+
 function buildPrompt(history, who, text, name) {
   const lines = history.map((m) => `${m.who}: ${m.text}`);
   const convo = lines.length ? lines.join("\n") : "(아직 대화가 없어요)";
@@ -769,10 +821,12 @@ function quotaNotice(name, err) {
   return said[kind] || said.any || `${name} 무료 한도에 걸렸어요. 한도가 풀릴 예정이니 그때 다시 뵙겠습니다!`;
 }
 
-function askProvider(env, name, history, who, text) {
+function askProvider(env, name, allMsgs, who, text) {
   const cfg = providerConfig(env, name);
   if (!cfg) return Promise.resolve({ who: name, text: noteFor(name) });
   const system = SYSTEM_PROMPT.replace("{name}", name);
+  // AI 마다 읽을 구간이 다르다 — 자기 마지막 발언 이후를 읽어, 빠졌던 동안의 대화를 따라잡는다.
+  const history = historyFor(name, allMsgs);
   const prompt = buildPrompt(history, who, text, name);
 
   const asker = ASKERS[name] || askOpenRouter;
@@ -794,10 +848,10 @@ function askProvider(env, name, history, who, text) {
     });
 }
 
-/** waitUntil 안에서 돌아가는 답장 생성 — 끝나면 한 번에 저장. */
-async function generateReplies(env, k, who, text, names, history) {
+/** waitUntil 안에서 돌아가는 답장 생성 — 끝나면 한 번에 저장. allMsgs 는 방의 전체 대화. */
+async function generateReplies(env, k, who, text, names, allMsgs) {
   const results = await Promise.all(
-    names.map((name) => askProvider(env, name, history, who, text))
+    names.map((name) => askProvider(env, name, allMsgs, who, text))
   );
   try {
     await appendMessages(env, k, results);
@@ -862,8 +916,11 @@ async function apiSend(request, env, ctx) {
   const asked = respondersFor(who, text);
   const names = asked.names;
   const room = await readRoom(env, k);
-  const history = names.length
-    ? room.msgs.slice(-CONTEXT_LIMIT).map((m) => ({
+  // 방 전체를 넘기고, 어떤 AI가 어디서부터 읽을지는 askProvider 가 AI 별로 정한다
+  // (한도로 빠졌다 돌아오면 자기가 빠진 시점부터 다 읽게 — 연주 님 요청).
+  // 전송할 글은 아직 저장 전이라 아래 프롬프트에 따로 붙는다.
+  const allHistory = names.length
+    ? room.msgs.map((m) => ({
         who: m.who,
         text: m.text + (attachmentNote(m.attachments) ? "\n" + attachmentNote(m.attachments) : ""),
       }))
@@ -883,7 +940,7 @@ async function apiSend(request, env, ctx) {
 
   if (pending.length) {
     // 사용자의 전송은 즉시 끝내고, 답장은 화면의 3초 폴링이 가져간다.
-    ctx.waitUntil(generateReplies(env, k, who, promptText, pending, history));
+    ctx.waitUntil(generateReplies(env, k, who, promptText, pending, allHistory));
   }
 
   return json({
