@@ -39,11 +39,16 @@
  *   GET  /api/file?k=&id= → 원본 바이트. 이미지는 inline, 그 밖의 파일은 attachment 로 내려준다.
  *   POST /api/send 에 attachments 배열을 실을 수 있고, 첨부만 있고 글이 비어도 보낼 수 있다.
  *   AI 호출 때는 프롬프트에 [첨부: 파일이름] 한 줄을 덧붙인다(내용은 AI가 직접 볼 수 없음).
+ *
+ * 2026-12-07: 서버 쪽 호출 제한은 두지 않고(대화량이 많지 않다고 판단),
+ *   대신 각 AI가 공급사 무료 한도(HTTP 429·RESOURCE_EXHAUSTED·뉴런 소진 등)에 걸려
+ *   답하지 못할 때 자기 이름으로 마지막 안내를 남긴다 — 사람 말투로, 언제 다시 부르면 되는지와 함께.
+ *   한도가 아닌 오류(키·네트워크·타임아웃)는 예전처럼 원인 문구를 남긴다.
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
-const BUILD = "2026-12-06-attach-4";
+const BUILD = "2026-12-07-quota-msg-1";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -702,6 +707,68 @@ const ASKERS = {
   "클라우드플레어": askWorkersAI,
 };
 
+/* ------------------------------------------------ 한도 초과 마지막 인사 */
+/**
+ * 공급사 무료 한도(HTTP 429·RESOURCE_EXHAUSTED·뉴런 소진 등)로 막혔을 때는
+ * 딱딱한 오류 문구 대신 그 AI가 마지막으로 남기는 사람 말투의 안내를 쓴다.
+ * 우리 서버에는 호출 제한을 두지 않는다 — 한도는 각 공급사가 정한다(연주 님 요청).
+ */
+const QUOTA_ERROR_RE =
+  /(\bHTTP (402|429)\b|RESOURCE[ _-]?EXHAUSTED|\bquota\b|rate[ _-]?limit|rate[ _-]?limited|too many requests|insufficient[ _-]?(quota|credits?)|out of neurons|neurons|daily limit|monthly limit)/i;
+// 원문에서 '분당'인지 '일일·월간'인지 읽히면 언제 다시 부르면 되는지도 그에 맞춰 말한다.
+const QUOTA_MONTH_RE = /(per[ _-]?month|monthly)/i;
+const QUOTA_DAY_RE = /(per[ _-]?day|daily|per-day|free-models-per-day|neurons|credits?)/i;
+const QUOTA_MINUTE_RE = /(per[ _-]?minute|per minute|\bRPM\b|rate[ _-]?limit|too many requests|\bHTTP 429\b)/i;
+
+// 각 AI 성격에 맞춘 마지막 인사. minute=1분 뒤, day=내일(공급사 리셋 시각), month=다음 달, any=언제인지 모를 때.
+// 리셋 시각은 각 공급사의 실제 기준을 한국 시간으로 옮겼다.
+//   제미나이 무료 일일 한도: 미국 자정(태평양) → 한국 오후 5시
+//   오픈라우터 :free 일일 한도·클라우드플레어 뉴런: UTC 자정 → 한국 오전 9시
+//   코히어 Trial: 분당 20회 / 월 1,000회(매월 1일)
+const QUOTA_SAY = {
+  "제미나이": {
+    minute: "제미나이 지금 분당 호출 한도에 걸렸어요. 약 1분 뒤에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    day: "오늘 무료 한도를 다 썼어요. 한국 시간 오후 5시쯤(미국 자정 기준) 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    month: "이번 달 무료 한도를 다 썼어요. 다음 달에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    any: "오늘 무료 한도를 다 썼어요. 한국 시간 오후 5시쯤(미국 자정 기준) 풀릴 예정이니 그때 다시 뵙겠습니다!",
+  },
+  "오픈라우터": {
+    minute: "오픈라우터 지금 분당 호출 한도에 걸렸어요. 약 1분 뒤에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    day: "오늘 무료 할당량을 다 썼어요. 내일 오전 9시(UTC 자정)에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    month: "이번 달 무료 할당량을 다 썼어요. 다음 달에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    any: "오늘 무료 할당량을 다 썼어요. 내일 오전 9시(UTC 자정)에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+  },
+  "코히어": {
+    // Trial 키의 429 안내문에는 분당 20회와 월 1,000회가 함께 적혀 와서, 어느 쪽인지는 알 수 없다.
+    // 한 달을 다 쓴 경우를 먼저 알리고, 분당 한도였을 가능성도 괄호로 짚어 준다.
+    minute: "코히어 지금 분당 호출 한도에 걸렸어요. 약 1분 뒤에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    day: "코히어 무료 Trial 한도(월 1,000회)를 다 썼어요. 다음 달 1일에 풀릴 예정이니 그때 다시 뵙겠습니다! (분당 20회 한도였다면 약 1분 뒤에 풀려요.)",
+    month: "코히어 무료 Trial 한도(월 1,000회)를 다 썼어요. 다음 달 1일에 풀릴 예정이니 그때 다시 뵙겠습니다! (분당 20회 한도였다면 약 1분 뒤에 풀려요.)",
+    any: "코히어 무료 Trial 한도(월 1,000회)를 다 썼어요. 다음 달 1일에 풀릴 예정이니 그때 다시 뵙겠습니다! (분당 20회 한도였다면 약 1분 뒤에 풀려요.)",
+  },
+  "클라우드플레어": {
+    minute: "클라우드플레어 지금 분당 호출 한도에 걸렸어요. 약 1분 뒤에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    day: "오늘 무료 뉴런 한도를 다 썼어요. 내일 오전 9시(UTC 자정)에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    month: "오늘 무료 뉴런 한도를 다 썼어요. 내일 오전 9시(UTC 자정)에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+    any: "오늘 무료 뉴런 한도를 다 썼어요. 내일 오전 9시(UTC 자정)에 풀릴 예정이니 그때 다시 뵙겠습니다!",
+  },
+};
+
+/** 한도 초과로 끝난 실패면 그 AI의 마지막 인사를, 아니면 빈 문자열을 돌려준다. */
+function quotaNotice(name, err) {
+  const msg = String((err && err.message) || "");
+  if (!msg || !QUOTA_ERROR_RE.test(msg)) return "";
+  const kind = QUOTA_MONTH_RE.test(msg)
+    ? "month"
+    : QUOTA_DAY_RE.test(msg)
+      ? "day"
+      : QUOTA_MINUTE_RE.test(msg)
+        ? "minute"
+        : "any";
+  const said = QUOTA_SAY[name] || {};
+  return said[kind] || said.any || `${name} 무료 한도에 걸렸어요. 한도가 풀릴 예정이니 그때 다시 뵙겠습니다!`;
+}
+
 function askProvider(env, name, history, who, text) {
   const cfg = providerConfig(env, name);
   if (!cfg) return Promise.resolve({ who: name, text: noteFor(name) });
@@ -717,10 +784,14 @@ function askProvider(env, name, history, who, text) {
       if (!cleaned) throw new Error("응답이 비어 있어요");
       return { who: name, text: cleaned };
     })
-    .catch((err) => ({
-      who: name,
-      text: `${name} 응답을 가져오지 못했어요. (${err && err.message ? err.message : "오류"})`,
-    }));
+    .catch((err) => {
+      // 한도 초과는 그 AI가 마지막 인사를 남기고, 그 밖의 오류(키·네트워크·타임아웃)는 원인을 그대로 적는다.
+      const quota = quotaNotice(name, err);
+      return {
+        who: name,
+        text: quota || `${name} 응답을 가져오지 못했어요. (${err && err.message ? err.message : "오류"})`,
+      };
+    });
 }
 
 /** waitUntil 안에서 돌아가는 답장 생성 — 끝나면 한 번에 저장. */
