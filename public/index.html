@@ -128,6 +128,32 @@
   .msg.mine .meta{flex-direction:row-reverse}
   .meta .who{font-size:12.5px; font-weight:700}
   .meta .time{font-size:10.5px; color:var(--faint)}
+  /* (수정됨) 표시와 수정 버튼 — 내가 보낸 글에만 나온다 */
+  .meta .edited{font-size:10.5px; color:var(--faint)}
+  .meta .edited[hidden]{display:none}
+  .meta .edit-btn{
+    font-size:10.5px; color:var(--faint); padding:1px 6px; border-radius:6px;
+    opacity:0; transition:opacity .12s, color .12s, background .12s;
+  }
+  .msg:not(.editable) .edit-btn{display:none}
+  .msg.editable:hover .edit-btn, .msg.editable .edit-btn:focus-visible{opacity:1}
+  .msg.editable .edit-btn:hover{color:var(--accent); background:var(--surface)}
+  @media (hover: none){ .msg.editable .edit-btn{opacity:.55; padding:2px 8px} }
+
+  /* 고치는 중 — 말풍선 안이 입력칸으로 바뀐다 */
+  .bubble.editing{padding:8px 10px; min-width:min(420px, calc(100vw - 92px))}
+  .edit-input{
+    display:block; width:100%; min-width:0; border:0; outline:0; resize:none; overflow:hidden;
+    background:transparent; color:var(--text);
+    /* 16px 미만이면 iOS가 포커스할 때 화면을 확대해 타이핑이 흔들린다 */
+    font-size:16px; line-height:1.55; min-height:48px; max-height:220px; padding:2px 2px 4px;
+  }
+  .edit-actions{display:flex; gap:6px; justify-content:flex-end; padding-top:6px}
+  .edit-actions .eb{height:30px; padding:0 13px; border-radius:9px; font-size:12.5px; font-weight:700}
+  .edit-actions .eb.cancel{border:1px solid var(--line); color:var(--sub); background:var(--surface)}
+  .edit-actions .eb.cancel:hover{color:var(--text)}
+  .edit-actions .eb.save{background:var(--accent); color:#fff}
+  .edit-actions .eb.save:disabled{opacity:.5}
   .bubble{
     background:var(--surface); border:1px solid var(--line); border-radius:4px 14px 14px 14px;
     padding:9px 13px; box-shadow:var(--shadow); white-space:pre-wrap; word-break:break-word;
@@ -472,6 +498,11 @@
   const aiInfo = {};
   const pendingAI = new Map();
 
+  /* ---------- 메시지 수정 ---------- */
+  const msgRefs = new Map(); // id -> { el, bubble, edited, text, who, attachments }
+  let editRev = 0;           // 서버의 erev(수정 번호) 중 마지막으로 반영한 값
+  let openEditor = null;     // 지금 열린 편집기 { id, bubble, box, ta, busy }
+
   /* ---------- 첨부 ---------- */
   const MAX_FILE_BYTES = 5 * 1024 * 1024;   // 서버(/api/upload)와 같은 한도
   const MAX_ATTACHMENTS = 6;
@@ -692,6 +723,7 @@
     el.className = "msg" + (grouped ? "" : " grp") + (m.who === "연주" ? " mine" : "");
     if (/@(피클|챗GPT|클로드|제미나이|오픈라우터|오픈|코히어|cohere|클라우드플레어|클플|클웨|클페|workersai|다같이|gemini|openrouter|all)/i.test(m.text || "")) el.classList.add("mention");
     el.dataset.who = m.who;
+    el.dataset.id = m.id;
 
     const av = document.createElement("div");
     av.className = "avatar";
@@ -710,7 +742,17 @@
     const time = document.createElement("span");
     time.className = "time";
     time.textContent = fmtTime(m.ts);
-    meta.append(who, time);
+    const edited = document.createElement("span");
+    edited.className = "edited";
+    edited.textContent = "(수정됨)";
+    edited.hidden = !m.edited_at;
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "edit-btn";
+    editBtn.textContent = "수정";
+    editBtn.setAttribute("aria-label", (m.who || "") + " 메시지 수정");
+    editBtn.addEventListener("click", () => startEdit(m.id));
+    meta.append(who, time, edited, editBtn);
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
@@ -720,11 +762,133 @@
     const atts = renderAttachments(m.attachments);
     if (atts) body.appendChild(atts);
     el.append(av, body);
+    el.classList.toggle("editable", m.who === senderSel.value);
     logInner.appendChild(el);
+    msgRefs.set(m.id, {
+      el: el, bubble: bubble, edited: edited,
+      text: m.text || "", who: m.who, attachments: m.attachments || [],
+    });
 
     // 화면이 가려져 있을 때는 따라 내리지 않는다. 돌아왔을 때 "새 메시지 N개"로 알려 주려는 것.
     if (animate || (!document.hidden && nearBottom)) scrollToBottom();
   }
+
+  /* ---------- 메시지 수정 ----------
+     내가 보낸 글(보내는 사람이 같은 글)에만 `수정` 버튼이 보인다. 누르면 말풍선이 입력칸으로 바뀌고,
+     저장하면 /api/edit 로 글자만 바꾼다(AI는 다시 부르지 않는다). 고친 글에는 (수정됨)이 붙고,
+     다른 화면도 3초 폴링에서 esince 이후 고쳐진 글만 받아 글자만 갈아 끼운다. */
+  function refreshEditable(){
+    msgRefs.forEach(ref => ref.el.classList.toggle("editable", ref.who === senderSel.value));
+    if (openEditor){
+      const ref = msgRefs.get(openEditor.id);
+      if (!ref || ref.who !== senderSel.value) closeEditor();
+    }
+  }
+
+  function startEdit(id){
+    const ref = msgRefs.get(id);
+    if (!ref) return;
+    if (openEditor) closeEditor();
+    if (ref.who !== senderSel.value){
+      toast("보내는 사람을 " + ref.who + "로 바꾸면 고칠 수 있어요");
+      return;
+    }
+
+    const box = document.createElement("div");
+    box.className = "edit-box";
+    const ta = document.createElement("textarea");
+    ta.className = "edit-input";
+    ta.value = ref.text;
+    ta.rows = Math.min(10, Math.max(2, ref.text.split("\n").length));
+    ta.setAttribute("aria-label", "메시지 고치기");
+    const actions = document.createElement("div");
+    actions.className = "edit-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button"; cancel.className = "eb cancel"; cancel.textContent = "취소";
+    const save = document.createElement("button");
+    save.type = "button"; save.className = "eb save"; save.textContent = "저장";
+    actions.append(cancel, save);
+    box.append(ta, actions);
+
+    ref.bubble.textContent = "";
+    ref.bubble.appendChild(box);
+    ref.bubble.classList.add("editing");
+    openEditor = { id: id, bubble: ref.bubble, box: box, ta: ta, busy: false };
+
+    const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 220) + "px"; };
+    ta.addEventListener("input", grow);
+    cancel.addEventListener("click", () => closeEditor());
+    save.addEventListener("click", saveEdit);
+    ta.addEventListener("keydown", e => {
+      if (e.key === "Escape"){ e.preventDefault(); closeEditor(); }
+      else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)){ e.preventDefault(); saveEdit(); }
+    });
+    grow();
+    ta.focus();
+    try { ta.setSelectionRange(ta.value.length, ta.value.length); scrollToBottom(); } catch (e){}
+  }
+
+  function closeEditor(){
+    const ed = openEditor;
+    if (!ed) return;
+    openEditor = null;
+    const ref = msgRefs.get(ed.id);
+    ed.bubble.classList.remove("editing");
+    ed.bubble.textContent = ref ? ref.text : "";
+  }
+
+  // 서버가 돌려준(또는 폴링이 알려 준) 수정 내용을 화면에 반영한다.
+  function applyEdited(e){
+    if (!e || !e.id) return;
+    if (openEditor && openEditor.id === e.id) return; // 내가 고치는 중이면 내 글을 덮지 않는다
+    const ref = msgRefs.get(e.id);
+    if (!ref) return; // 화면에 없는(오래되어 덜어 낸) 글은 다음 새로고침에서 보인다
+    ref.text = e.text == null ? "" : String(e.text);
+    ref.bubble.classList.remove("editing");
+    ref.bubble.textContent = ref.text;
+    if (e.edited_at) ref.edited.hidden = false;
+  }
+
+  async function saveEdit(){
+    const ed = openEditor;
+    if (!ed || ed.busy) return;
+    const ref = msgRefs.get(ed.id);
+    if (!ref) { closeEditor(); return; }
+    const text = ed.ta.value.trim();
+    if (!text && !(ref.attachments && ref.attachments.length)){
+      toast("내용을 비울 수는 없어요");
+      return;
+    }
+    if (text === ref.text){ closeEditor(); return; }
+
+    ed.busy = true;
+    const saveBtn = ed.box.querySelector(".eb.save");
+    if (saveBtn){ saveBtn.disabled = true; saveBtn.textContent = "저장 중"; }
+    try {
+      const r = await fetch("/api/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ k: roomKey, id: ed.id, who: ref.who, text: text }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+      if (typeof d.erev === "number" && d.erev > editRev) editRev = d.erev;
+      if (d.msg){
+        // 내 편집기를 먼저 닫아야 applyEdited 가 "고치는 중"을 이유로 건너뛰지 않는다
+        openEditor = null;
+        applyEdited(d.msg);
+      } else {
+        closeEditor();
+      }
+      toast("수정했어요");
+    } catch (err){
+      ed.busy = false;
+      if (saveBtn){ saveBtn.disabled = false; saveBtn.textContent = "저장"; }
+      toast("수정하지 못했어요 · " + String((err && err.message) || "연결을 확인해 주세요"));
+    }
+  }
+
+  senderSel.addEventListener("change", refreshEditable);
 
   function renderMembers(list){
     if (list) lastMembers = list;
@@ -841,7 +1005,8 @@
   /* ---------- data ---------- */
   async function load(initial){
     try {
-      const url = "/api/msgs?k=" + encodeURIComponent(roomKey) + "&since=" + (initial ? 0 : lastId);
+      const url = "/api/msgs?k=" + encodeURIComponent(roomKey) + "&since=" + (initial ? 0 : lastId) +
+        "&esince=" + (initial ? 0 : editRev);
       const r = await fetch(url, { cache: "no-store" });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const d = await r.json();
@@ -851,6 +1016,8 @@
       if (initial){
         logInner.textContent = "";
         seen.clear();
+        msgRefs.clear();
+        openEditor = null;
         lastId = 0; lastDay = ""; lastWho = ""; lastTime = 0;
       }
       if (d.configured_ais) setAiState(d.configured_ais);
@@ -859,6 +1026,17 @@
       d.msgs.forEach(m => renderMsg(m, false));
       d.msgs.forEach(m => { if (m.id > lastId) lastId = m.id; });
       d.msgs.forEach(m => { if (pendingAI.has(m.who)) clearPending(m.who); });
+      // 수정 반영 — 처음에는 msgs 안에 이미 edited_at 이 들어 있고,
+      // 그 뒤 폴링에서는 esince 이후에 고쳐진 글(edits)만 와서 말풍선 글자만 바꾼다.
+      if (initial){
+        editRev = Number(d.erev) || 0;
+      } else {
+        const erev = Number(d.erev) || 0;
+        if (erev > editRev){
+          (d.edits || []).forEach(applyEdited);
+          editRev = erev;
+        }
+      }
       renderMembers(d.members);
       if (!d.msgs.length && initial) showEmpty();
       else hideEmpty();

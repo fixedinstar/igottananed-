@@ -46,11 +46,19 @@
  *   한도가 아닌 오류(키·네트워크·타임아웃)는 예전처럼 원인 문구를 남긴다.
  *   또 한도로 빠졌다 돌아온 AI는 자기가 마지막으로 말한 시점부터의 대화를 다시 읽고 답한다
  *   (historyFor — 안전 상한 100개·20,000자 안에서, 넘는 앞부분은 생략 안내를 붙임).
+ *
+ * 2026-12-07: 메시지 수정(연주 님 요청 "메세지 수정 되게끔 고쳐놔").
+ *   POST /api/edit {k,id,who,text} → 내가 쓴 글(msg.who === who)의 글만 바꾼다.
+ *     첨부는 그대로 두고, edited_at·edited_rev 를 남기며 방의 erev(수정 번호)를 1 올린다.
+ *     수정은 AI를 부르지 않는다(글자만 고치는 일이라 재호출·무한 루프가 없다).
+ *   GET /api/msgs?k=&since=&esince= → 새 글(msgs)과 함께, esince 이후에 고쳐진 글(edits)과
+ *     지금 수정 번호(erev)를 준다. 화면은 3초 폴링에서 이 둘만 받아 지난 말풍선 글자만 바꾼다
+ *     (전체를 다시 받지 않아 가볍고, 스크롤·읽던 위치가 그대로).
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
-const BUILD = "2026-12-07-quota-msg-2";
+const BUILD = "2026-12-07-edit-1";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -168,6 +176,7 @@ export default {
       if (path === "/api/msgs" && request.method === "GET") return await apiMsgs(url, env);
       if (path === "/api/status" && request.method === "GET") return await apiStatus(url, env);
       if (path === "/api/send" && request.method === "POST") return await apiSend(request, env, ctx);
+      if (path === "/api/edit" && request.method === "POST") return await apiEdit(request, env);
       if (path === "/api/upload" && request.method === "POST") return await apiUpload(request, env);
       if (path === "/api/file" && request.method === "GET") return await apiFile(request, env);
       if (path === "/health") {
@@ -180,6 +189,7 @@ export default {
           configured_ais: configuredAis(env),
           max_file_bytes: MAX_FILE_BYTES,
           max_attachments: MAX_ATTACHMENTS,
+          edit: true,
         });
       }
       if (path.startsWith("/ai/") && request.method === "GET") return await aiView(url, env, path.slice(4));
@@ -860,25 +870,100 @@ async function generateReplies(env, k, who, text, names, allMsgs) {
   }
 }
 
+/* ------------------------------------------------ 메시지 수정 */
+/**
+ * 방의 한 메시지 글자를 고친다(첨부·보낸 사람·시각은 그대로).
+ *  - 없는 id → 404
+ *  - 쓴 사람과 요청한 사람(who)이 다르면 403 — 남의 글은 고치지 않는다
+ *  - 글도 첨부도 없으면 400
+ *  - 실제로 바뀌었을 때만 room.erev(수정 번호)를 1 올리고 msg.edited_rev 에 남긴다.
+ *    화면은 erev/esince 로 "지난 폴링 뒤에 고쳐진 글"만 골라 받는다.
+ */
+function applyEdit(room, id, who, text, at) {
+  const msgs = room && Array.isArray(room.msgs) ? room.msgs : [];
+  const msg = msgs.find((m) => Number(m.id) === Number(id));
+  if (!msg) return { ok: false, code: 404, error: "그 메시지를 찾지 못했어요" };
+  if (String(msg.who) !== String(who || "")) {
+    return { ok: false, code: 403, error: "내가 쓴 글만 고칠 수 있어요" };
+  }
+  const clean = String(text == null ? "" : text).trim().slice(0, MAX_TEXT);
+  const hasAttachments = Array.isArray(msg.attachments) && msg.attachments.length > 0;
+  if (!clean && !hasAttachments) return { ok: false, code: 400, error: "내용을 비울 수는 없어요" };
+  if (clean === String(msg.text || "")) {
+    return { ok: true, msg: msg, changed: false, erev: Number(room.erev) || 0 };
+  }
+  const rev = (Number(room.erev) || 0) + 1;
+  msg.text = clean;
+  msg.edited_at = at || nowIso();
+  msg.edited_rev = rev;
+  room.erev = rev;
+  return { ok: true, msg: msg, changed: true, erev: rev };
+}
+
+/** esince 이후에 고쳐진 글만 추린다(폴링 응답용 — 글자·시각·수정 번호만). */
+function editsSince(room, esince) {
+  const n = Number(esince) || 0;
+  const msgs = room && Array.isArray(room.msgs) ? room.msgs : [];
+  return msgs
+    .filter((m) => (Number(m.edited_rev) || 0) > n)
+    .map((m) => ({ id: m.id, text: m.text, edited_at: m.edited_at, edited_rev: m.edited_rev }));
+}
+
 /* ------------------------------------------------ API */
 async function apiMsgs(url, env) {
   const k = cleanRoom(url.searchParams.get("k"));
   const since = Number(url.searchParams.get("since") || 0) || 0;
+  const esince = Number(url.searchParams.get("esince") || 0) || 0;
 
   const room = await readRoom(env, k);
   const msgs = room.msgs.filter((m) => m.id > since);
   const members = [...new Set([...BASE_MEMBERS, ...room.msgs.map((m) => m.who)])].filter(
     (n) => !RETIRED_MEMBERS.has(n)
   );
+  const erev = Number(room.erev) || 0;
 
   return json({
     ok: true,
     room: k,
     members: members,
     msgs: msgs,
+    // 지난 폴링 뒤에 고쳐진 글 — 화면이 말풍선 글자만 바꾼다(전체를 다시 받지 않음).
+    edits: editsSince(room, esince),
+    erev: erev,
     configured_ais: configuredAis(env),
     now: nowIso(),
   });
+}
+
+/**
+ * POST /api/edit {k,id,who,text}
+ * 글자만 고친다. AI는 부르지 않는다(수정은 재호출도, 무한 루프도 없다).
+ */
+async function apiEdit(request, env) {
+  let data = {};
+  try {
+    data = await request.json();
+  } catch (e) {
+    return json({ ok: false, error: "JSON 본문을 읽지 못했어요" }, 400);
+  }
+  if (!data || typeof data !== "object") return json({ ok: false, error: "JSON 본문을 읽지 못했어요" }, 400);
+  const k = cleanRoom(data.k);
+  const id = Number(data.id) || 0;
+  const who = String(data.who || "").trim().slice(0, 32);
+  if (!id) return json({ ok: false, error: "id is required" }, 400);
+  if (!who) return json({ ok: false, error: "who is required" }, 400);
+
+  const room = await readRoom(env, k);
+  const res = applyEdit(room, id, who, data.text, nowIso());
+  if (!res.ok) return json({ ok: false, error: res.error }, res.code);
+  if (res.changed) {
+    try {
+      await writeRoom(env, k, room);
+    } catch (e) {
+      return json({ ok: false, error: "수정을 저장하지 못했어요" }, 500);
+    }
+  }
+  return json({ ok: true, msg: res.msg, changed: res.changed, erev: res.erev });
 }
 
 async function apiStatus(url, env) {
