@@ -128,17 +128,35 @@
   .msg.mine .meta{flex-direction:row-reverse}
   .meta .who{font-size:12.5px; font-weight:700}
   .meta .time{font-size:10.5px; color:var(--faint)}
-  /* (수정됨) 표시와 수정 버튼 — 내가 보낸 글에만 나온다 */
+  /* (수정됨) 표시와 수정·삭제 버튼 — 내가 보낸 글에 늘 보이게(마우스를 올리지 않아도).
+     2026-12-07 "메세지 수정 어떻게 하는 거야. 안되는거 같은데? 삭제버튼도 넣어주고" */
   .meta .edited{font-size:10.5px; color:var(--faint)}
   .meta .edited[hidden]{display:none}
-  .meta .edit-btn{
-    font-size:10.5px; color:var(--faint); padding:1px 6px; border-radius:6px;
-    opacity:0; transition:opacity .12s, color .12s, background .12s;
+  .meta .act-btn{
+    font-size:10.5px; color:var(--faint); padding:2px 7px; border-radius:6px;
+    opacity:.7; transition:opacity .12s, color .12s, background .12s;
   }
+  .meta .act-btn:hover, .meta .act-btn:focus-visible{opacity:1}
   .msg:not(.editable) .edit-btn{display:none}
-  .msg.editable:hover .edit-btn, .msg.editable .edit-btn:focus-visible{opacity:1}
-  .msg.editable .edit-btn:hover{color:var(--accent); background:var(--surface)}
-  @media (hover: none){ .msg.editable .edit-btn{opacity:.55; padding:2px 8px} }
+  .msg .edit-btn:hover{color:var(--accent); background:var(--surface)}
+  /* 삭제 — 내 글에는 늘 보이고, 방 주인(연주)은 남의 글도 지울 수 있다 */
+  .msg:not(.deletable) .del-btn{display:none}
+  .msg .del-btn:hover{color:#d05555; background:var(--surface)}
+  html[data-theme="dark"] .msg .del-btn:hover{color:#ef7d7d}
+  @media (hover: none){ .msg.editable .act-btn, .msg.deletable .del-btn{padding:3px 9px} }
+
+  /* 삭제 확인 — 말풍선 아래에 한 줄로 묻고 바로 지운다(실수로 지우지 않게) */
+  .del-confirm{
+    display:flex; align-items:center; gap:6px; margin-top:6px; padding:6px 9px;
+    border:1px solid rgba(208,85,85,.45); background:var(--surface); border-radius:10px;
+    font-size:11.5px; color:var(--sub);
+  }
+  .del-confirm .q{flex:1; min-width:0}
+  .del-confirm button{height:26px; padding:0 10px; border-radius:8px; font-size:11.5px; font-weight:700; flex:0 0 auto}
+  .del-confirm .no{border:1px solid var(--line); color:var(--sub); background:var(--surface)}
+  .del-confirm .no:hover{color:var(--text)}
+  .del-confirm .yes{background:#d05555; color:#fff}
+  .del-confirm .yes:disabled{opacity:.5}
 
   /* 고치는 중 — 말풍선 안이 입력칸으로 바뀐다 */
   .bubble.editing{padding:8px 10px; min-width:min(420px, calc(100vw - 92px))}
@@ -498,10 +516,12 @@
   const aiInfo = {};
   const pendingAI = new Map();
 
-  /* ---------- 메시지 수정 ---------- */
-  const msgRefs = new Map(); // id -> { el, bubble, edited, text, who, attachments }
+  /* ---------- 메시지 수정·삭제 ---------- */
+  const msgRefs = new Map(); // id -> { el, body, bubble, edited, text, who, attachments }
   let editRev = 0;           // 서버의 erev(수정 번호) 중 마지막으로 반영한 값
+  let delRev = 0;            // 서버의 drev(삭제 번호) 중 마지막으로 반영한 값
   let openEditor = null;     // 지금 열린 편집기 { id, bubble, box, ta, busy }
+  let openDelete = null;     // 지금 열린 삭제 확인 { id, bar }
 
   /* ---------- 첨부 ---------- */
   const MAX_FILE_BYTES = 5 * 1024 * 1024;   // 서버(/api/upload)와 같은 한도
@@ -748,11 +768,17 @@
     edited.hidden = !m.edited_at;
     const editBtn = document.createElement("button");
     editBtn.type = "button";
-    editBtn.className = "edit-btn";
+    editBtn.className = "act-btn edit-btn";
     editBtn.textContent = "수정";
     editBtn.setAttribute("aria-label", (m.who || "") + " 메시지 수정");
     editBtn.addEventListener("click", () => startEdit(m.id));
-    meta.append(who, time, edited, editBtn);
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "act-btn del-btn";
+    delBtn.textContent = "삭제";
+    delBtn.setAttribute("aria-label", (m.who || "") + " 메시지 삭제");
+    delBtn.addEventListener("click", () => askDelete(m.id));
+    meta.append(who, time, edited, editBtn, delBtn);
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
@@ -763,9 +789,11 @@
     if (atts) body.appendChild(atts);
     el.append(av, body);
     el.classList.toggle("editable", m.who === senderSel.value);
+    // 방 주인(연주)은 남의 글도 지울 수 있다 — 서버(/api/delete)의 허용과 같은 규칙.
+    el.classList.toggle("deletable", m.who === senderSel.value || senderSel.value === "연주");
     logInner.appendChild(el);
     msgRefs.set(m.id, {
-      el: el, bubble: bubble, edited: edited,
+      el: el, body: body, bubble: bubble, edited: edited,
       text: m.text || "", who: m.who, attachments: m.attachments || [],
     });
 
@@ -778,17 +806,22 @@
      저장하면 /api/edit 로 글자만 바꾼다(AI는 다시 부르지 않는다). 고친 글에는 (수정됨)이 붙고,
      다른 화면도 3초 폴링에서 esince 이후 고쳐진 글만 받아 글자만 갈아 끼운다. */
   function refreshEditable(){
-    msgRefs.forEach(ref => ref.el.classList.toggle("editable", ref.who === senderSel.value));
+    msgRefs.forEach(ref => {
+      ref.el.classList.toggle("editable", ref.who === senderSel.value);
+      ref.el.classList.toggle("deletable", ref.who === senderSel.value || senderSel.value === "연주");
+    });
     if (openEditor){
       const ref = msgRefs.get(openEditor.id);
       if (!ref || ref.who !== senderSel.value) closeEditor();
     }
+    if (openDelete && !msgRefs.has(openDelete.id)) closeDeleteConfirm();
   }
 
   function startEdit(id){
     const ref = msgRefs.get(id);
     if (!ref) return;
     if (openEditor) closeEditor();
+    closeDeleteConfirm();
     if (ref.who !== senderSel.value){
       toast("보내는 사람을 " + ref.who + "로 바꾸면 고칠 수 있어요");
       return;
@@ -889,6 +922,75 @@
   }
 
   senderSel.addEventListener("change", refreshEditable);
+
+  /* ---------- 메시지 삭제 ----------
+     `삭제`를 누르면 말풍선 아래에 "이 메시지를 지울까요?" 한 줄이 뜨고, 거기서 한 번 더 눌러야 지운다.
+     (confirm() 은 피클 미니앱에서 항상 '아니오'라서 쓰지 않는다 — 페이지 안에서 묻는다.)
+     지우면 /api/delete 로 보내고, 다른 화면은 3초 폴링에서 dsince 이후 지워진 글(deleted)을 받아
+     새로고침 없이 그 말풍선을 지운다. */
+  function closeDeleteConfirm(){
+    if (!openDelete) return;
+    openDelete.bar.remove();
+    openDelete = null;
+  }
+
+  function askDelete(id){
+    const ref = msgRefs.get(id);
+    if (!ref) return;
+    if (openDelete && openDelete.id === id){ closeDeleteConfirm(); return; }
+    closeDeleteConfirm();
+    if (openEditor) closeEditor();
+
+    const bar = document.createElement("div");
+    bar.className = "del-confirm";
+    const q = document.createElement("span");
+    q.className = "q";
+    q.textContent = "이 메시지를 지울까요?";
+    const no = document.createElement("button");
+    no.type = "button"; no.className = "no"; no.textContent = "취소";
+    const yes = document.createElement("button");
+    yes.type = "button"; yes.className = "yes"; yes.textContent = "삭제";
+    bar.append(q, no, yes);
+    ref.body.appendChild(bar);
+    openDelete = { id: id, bar: bar };
+    no.addEventListener("click", closeDeleteConfirm);
+    yes.addEventListener("click", () => deleteMessage(id));
+  }
+
+  // 화면에서 메시지를 걝어 낸다(내가 지웠을 때·폴링으로 남이 지웠을 때 같이).
+  function removeMessage(id){
+    const ref = msgRefs.get(id);
+    if (!ref) return;
+    if (openEditor && openEditor.id === id) openEditor = null;
+    if (openDelete && openDelete.id === id) openDelete = null;
+    ref.el.remove();
+    msgRefs.delete(id);
+    seen.delete(id);
+    if (!logInner.querySelector(".msg")) showEmpty();
+  }
+
+  async function deleteMessage(id){
+    const ref = msgRefs.get(id);
+    if (!ref) { closeDeleteConfirm(); return; }
+    const yes = openDelete && openDelete.bar.querySelector(".yes");
+    if (yes){ yes.disabled = true; yes.textContent = "지우는 중"; }
+    try {
+      const r = await fetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ k: roomKey, id: id, who: ref.who }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+      if (typeof d.drev === "number" && d.drev > delRev) delRev = d.drev;
+      closeDeleteConfirm();
+      removeMessage(id);
+      toast("지웠어요");
+    } catch (err){
+      if (yes){ yes.disabled = false; yes.textContent = "삭제"; }
+      toast("지우지 못했어요 · " + String((err && err.message) || "연결을 확인해 주세요"));
+    }
+  }
 
   function renderMembers(list){
     if (list) lastMembers = list;
@@ -1006,7 +1108,7 @@
   async function load(initial){
     try {
       const url = "/api/msgs?k=" + encodeURIComponent(roomKey) + "&since=" + (initial ? 0 : lastId) +
-        "&esince=" + (initial ? 0 : editRev);
+        "&esince=" + (initial ? 0 : editRev) + "&dsince=" + (initial ? 0 : delRev);
       const r = await fetch(url, { cache: "no-store" });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const d = await r.json();
@@ -1018,6 +1120,7 @@
         seen.clear();
         msgRefs.clear();
         openEditor = null;
+        openDelete = null;
         lastId = 0; lastDay = ""; lastWho = ""; lastTime = 0;
       }
       if (d.configured_ais) setAiState(d.configured_ais);
@@ -1030,11 +1133,18 @@
       // 그 뒤 폴링에서는 esince 이후에 고쳐진 글(edits)만 와서 말풍선 글자만 바꾼다.
       if (initial){
         editRev = Number(d.erev) || 0;
+        delRev = Number(d.drev) || 0;
       } else {
         const erev = Number(d.erev) || 0;
         if (erev > editRev){
           (d.edits || []).forEach(applyEdited);
           editRev = erev;
+        }
+        // 지난 폴링 뒤에 지워진 글 — 다른 탭·폰에서 지운 말풍선도 새로고침 없이 사라진다.
+        const drev = Number(d.drev) || 0;
+        if (drev > delRev){
+          (d.deleted || []).forEach(x => { if (x && x.id != null) removeMessage(x.id); });
+          delRev = drev;
         }
       }
       renderMembers(d.members);

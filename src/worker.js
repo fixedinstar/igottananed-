@@ -54,11 +54,26 @@
  *   GET /api/msgs?k=&since=&esince= → 새 글(msgs)과 함께, esince 이후에 고쳐진 글(edits)과
  *     지금 수정 번호(erev)를 준다. 화면은 3초 폴링에서 이 둘만 받아 지난 말풍선 글자만 바꾼다
  *     (전체를 다시 받지 않아 가볍고, 스크롤·읽던 위치가 그대로).
+ *
+ * 2026-12-07: 아침 인사 규칙(연주 님 요청 "오전 8시 이후 첫 응답에는 인사, 그 뒤에는 안녕하세요 제외").
+ *   AI를 부를 때마다 한국 시간(UTC+9)으로 지금이 8시를 넘었는지, 그 AI가 오늘 8시 이후 이 방에서
+ *   이미 말했는지를 보고 system 프롬프트에 인사 지시를 한 줄 넣는다.
+ *     - 8시 이후 + 오늘 아직 말 안 함 → "안녕하세요, 대표님. 좋은 아침입니다." 같은 아침 인사로 시작
+ *     - 8시 이후 + 이미 말함        → 인사말 없이 본론부터
+ *     - 8시 전                     → 인사말 없이 본론부터
+ *   오류 안내("…응답을 가져오지 못했어요")와 한도 안내("…다시 뵙겠습니다!")는 말한 것으로 치지 않는다.
+ *
+ * 2026-12-07: 메시지 삭제(연주 님 요청 "삭제버튼도 넣어주고").
+ *   POST /api/delete {k,id,who} → 쓴 사람(msg.who === who) 또는 방 주인(연주)이 지울 수 있다.
+ *     방의 drev(삭제 번호)를 1 올리고, 지운 글은 deleted 목록(id·drev)에 남긴다.
+ *     첨부 파일도 KV 에서 함께 지운다(실패해도 삭제는 그대로).
+ *   GET /api/msgs?k=&since=&esince=&dsince= → dsince 이후에 지워진 글(deleted)과 지금 삭제 번호(drev)를
+ *     함께 준다. 화면은 3초 폴링에서 그 목록을 받아 다른 탭·폰에서도 새로고침 없이 말풍선을 지운다.
  */
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
-const BUILD = "2026-12-07-edit-1";
+const BUILD = "2026-12-07-greet-del-2";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -66,6 +81,10 @@ const BOT_NAMES = new Set([
 // '클플'은 2026-12-04 '클라우드플레어'로 이름을 바꾸기 전의 이름이다.
 const RETIRED_MEMBERS = new Set(["그록", "깃허브", "클플"]);
 const MAX_MSGS = 400;
+// 지운 글 표시(tombstone)를 몇 개까지 남길지 — 폴링이 놓친 화면도 이만큼은 따라잡는다.
+const MAX_DELETED = 200;
+// 방 주인 — 자기 글뿐 아니라 아무 글이나 지울 수 있다(연주 님 요청).
+const ROOM_OWNER = "연주";
 const MAX_TEXT = 8000;
 const REPLY_MAX = 2000;
 const CONTEXT_LIMIT = 15;
@@ -177,6 +196,7 @@ export default {
       if (path === "/api/status" && request.method === "GET") return await apiStatus(url, env);
       if (path === "/api/send" && request.method === "POST") return await apiSend(request, env, ctx);
       if (path === "/api/edit" && request.method === "POST") return await apiEdit(request, env);
+      if (path === "/api/delete" && request.method === "POST") return await apiDelete(request, env);
       if (path === "/api/upload" && request.method === "POST") return await apiUpload(request, env);
       if (path === "/api/file" && request.method === "GET") return await apiFile(request, env);
       if (path === "/health") {
@@ -190,6 +210,8 @@ export default {
           max_file_bytes: MAX_FILE_BYTES,
           max_attachments: MAX_ATTACHMENTS,
           edit: true,
+          delete: true,
+          greeting: "kst-08:00-first-reply",
         });
       }
       if (path.startsWith("/ai/") && request.method === "GET") return await aiView(url, env, path.slice(4));
@@ -834,7 +856,9 @@ function quotaNotice(name, err) {
 function askProvider(env, name, allMsgs, who, text) {
   const cfg = providerConfig(env, name);
   if (!cfg) return Promise.resolve({ who: name, text: noteFor(name) });
-  const system = SYSTEM_PROMPT.replace("{name}", name);
+  // 한국 시간 8시 이후 첫 답이면 아침 인사를 넣고, 그 뒤에는 인사말을 빼라고 프롬프트에 한 줄 더한다.
+  const rule = greetingRule(name, allMsgs, nowIso());
+  const system = SYSTEM_PROMPT.replace("{name}", name) + "\n\n" + rule.instruction;
   // AI 마다 읽을 구간이 다르다 — 자기 마지막 발언 이후를 읽어, 빠졌던 동안의 대화를 따라잡는다.
   const history = historyFor(name, allMsgs);
   const prompt = buildPrompt(history, who, text, name);
@@ -868,6 +892,86 @@ async function generateReplies(env, k, who, text, names, allMsgs) {
   } catch (e) {
     /* KV 쓰기 실패는 조용히 무시 — 다음 폴링에 영향 없음 */
   }
+}
+
+/* ------------------------------------------------ 아침 인사 규칙 */
+/**
+ * 연주 님 규칙(2026-12-07): "오전 8시 이후 첫 응답에는 안녕하세요·좋은 아침입니다와 같은 인사문구,
+ * 그 후에는 안녕하세요 제외".
+ *  - 시각은 한국 시간(UTC+9) 고정 — 서버(Workers)는 UTC로 돌아간다.
+ *  - '그 AI가 오늘 8시 이후 이 방에서 말했는가'를 방의 대화(msgs)로 본다.
+ *    오류 안내와 한도 안내는 말한 것으로 치지 않는다(둘 다 실제 답이 아니라서).
+ */
+const KST_OFFSET_MINUTES = 9 * 60;
+const GREETING_START_HOUR = 8;
+const GREETING_SAMPLE = "안녕하세요, 대표님. 좋은 아침입니다.";
+// 실제 답이 아닌 안내문 — "말한 것"으로 세지 않는다.
+const AI_NOTICE_RE = /(응답을 가져오지 못했어요|답장할 수 없어요|다시 뵙겠습니다)/;
+
+/** 어떤 시각의 한국 시간 날짜(YYYY-MM-DD)·시·분. */
+function kstStamp(at) {
+  const d = new Date(at == null ? Date.now() : at);
+  if (isNaN(d.getTime())) return { date: "", hour: 0, minute: 0 };
+  const k = new Date(d.getTime() + KST_OFFSET_MINUTES * 60000);
+  return { date: k.toISOString().slice(0, 10), hour: k.getUTCHours(), minute: k.getUTCMinutes() };
+}
+
+/** 그날 한국 시간 08:00 의 UTC 밀리초 — 이보다 늦은 글이 '오늘 아침 이후'의 말이다. */
+function kstMorningMs(at) {
+  const k = kstStamp(at);
+  const y = Number(k.date.slice(0, 4));
+  const m = Number(k.date.slice(5, 7));
+  const d = Number(k.date.slice(8, 10));
+  return Date.UTC(y, m - 1, d, GREETING_START_HOUR, 0, 0) - KST_OFFSET_MINUTES * 60000;
+}
+
+function isAiNotice(text) {
+  return AI_NOTICE_RE.test(String(text || ""));
+}
+
+/** 이 AI가 오늘 8시 이후 이 방에서 (안내문이 아닌) 말을 남겼는가. */
+function spokeSinceMorning(name, allMsgs, at) {
+  const from = kstMorningMs(at);
+  return (Array.isArray(allMsgs) ? allMsgs : []).some((m) => {
+    if (!m || m.who !== name || !m.ts) return false;
+    const t = Date.parse(m.ts);
+    return !isNaN(t) && t >= from && !isAiNotice(m.text);
+  });
+}
+
+/**
+ * 이번 답에 붙일 인사 지시.
+ *   greet=true  → 오늘 8시 이후 첫 답: 아침 인사로 시작
+ *   greet=false → 인사 없이 본론 (이유: before-eight · already-greeted)
+ */
+function greetingRule(name, allMsgs, at) {
+  const when = at == null ? Date.now() : at;
+  const k = kstStamp(when);
+  if (k.hour < GREETING_START_HOUR) {
+    return {
+      greet: false,
+      reason: "before-eight",
+      instruction:
+        "[인사 규칙] 지금은 한국 시간 오전 8시 전이야. \"안녕하세요\"·\"좋은 아침입니다\" 같은 " +
+        "인사말이나 첫인사 없이 바로 본론부터 답해.",
+    };
+  }
+  if (spokeSinceMorning(name, allMsgs, when)) {
+    return {
+      greet: false,
+      reason: "already-greeted",
+      instruction:
+        "[인사 규칙] 오늘 오전 8시 이후 이 방에서 이미 인사했어. \"안녕하세요\" 같은 인사말 없이 " +
+        "바로 본론부터 답해.",
+    };
+  }
+  return {
+    greet: true,
+    reason: "first-after-eight",
+    instruction:
+      `[인사 규칙] 지금은 한국 시간 오전 ${GREETING_START_HOUR}시가 지났고, 오늘 이 방에서 네가 처음 답하는 차례야. ` +
+      `답은 "${GREETING_SAMPLE}" 같은 짧은 아침 인사 한 문장으로 시작하고 바로 본론으로 이어 가. 인사는 이번 한 번만.`,
+  };
 }
 
 /* ------------------------------------------------ 메시지 수정 */
@@ -909,11 +1013,49 @@ function editsSince(room, esince) {
     .map((m) => ({ id: m.id, text: m.text, edited_at: m.edited_at, edited_rev: m.edited_rev }));
 }
 
+/* ------------------------------------------------ 메시지 삭제 */
+/**
+ * 방의 한 메시지를 지운다.
+ *  - 없는 id → 404
+ *  - 쓴 사람(msg.who)과 요청한 사람(who)이 다르면 403 (단, 방 주인 '연주'는 아무 글이나 지울 수 있다)
+ *  - 지운 글은 deleted 목록(id·drev·at)에 남겨, 폴링이 dsince 로 "지난 번 이후 지워진 글"을 받는다.
+ */
+function applyDelete(room, id, who, at) {
+  const msgs = room && Array.isArray(room.msgs) ? room.msgs : [];
+  const idx = msgs.findIndex((m) => Number(m.id) === Number(id));
+  if (idx < 0) return { ok: false, code: 404, error: "그 메시지를 찾지 못했어요" };
+  const msg = msgs[idx];
+  const requester = String(who || "");
+  if (String(msg.who) !== requester && requester !== ROOM_OWNER) {
+    return { ok: false, code: 403, error: "내가 쓴 글만 지울 수 있어요" };
+  }
+  msgs.splice(idx, 1);
+  const rev = (Number(room.drev) || 0) + 1;
+  room.drev = rev;
+  const tomb = { id: Number(msg.id), drev: rev, at: at || nowIso() };
+  const kept = (Array.isArray(room.deleted) ? room.deleted : []).filter(
+    (x) => x && Number(x.id) !== Number(msg.id)
+  );
+  kept.push(tomb);
+  room.deleted = kept.slice(-MAX_DELETED);
+  return { ok: true, msg: msg, id: Number(msg.id), drev: rev };
+}
+
+/** dsince 이후에 지워진 글만 추린다(폴링 응답용 — id·삭제 번호만). */
+function deletedSince(room, dsince) {
+  const n = Number(dsince) || 0;
+  const list = room && Array.isArray(room.deleted) ? room.deleted : [];
+  return list
+    .filter((x) => x && Number(x.drev) > n)
+    .map((x) => ({ id: Number(x.id), drev: Number(x.drev) }));
+}
+
 /* ------------------------------------------------ API */
 async function apiMsgs(url, env) {
   const k = cleanRoom(url.searchParams.get("k"));
   const since = Number(url.searchParams.get("since") || 0) || 0;
   const esince = Number(url.searchParams.get("esince") || 0) || 0;
+  const dsince = Number(url.searchParams.get("dsince") || 0) || 0;
 
   const room = await readRoom(env, k);
   const msgs = room.msgs.filter((m) => m.id > since);
@@ -921,6 +1063,7 @@ async function apiMsgs(url, env) {
     (n) => !RETIRED_MEMBERS.has(n)
   );
   const erev = Number(room.erev) || 0;
+  const drev = Number(room.drev) || 0;
 
   return json({
     ok: true,
@@ -930,6 +1073,9 @@ async function apiMsgs(url, env) {
     // 지난 폴링 뒤에 고쳐진 글 — 화면이 말풍선 글자만 바꾼다(전체를 다시 받지 않음).
     edits: editsSince(room, esince),
     erev: erev,
+    // 지난 폴링 뒤에 지워진 글 — 화면이 그 말풍선을 지운다(다른 탭·폰도 새로고침 없이).
+    deleted: deletedSince(room, dsince),
+    drev: drev,
     configured_ais: configuredAis(env),
     now: nowIso(),
   });
@@ -964,6 +1110,49 @@ async function apiEdit(request, env) {
     }
   }
   return json({ ok: true, msg: res.msg, changed: res.changed, erev: res.erev });
+}
+
+/**
+ * POST /api/delete {k,id,who}
+ * 글을 지운다. AI는 부르지 않는다(삭제는 재호출·무한 루프가 없다).
+ * 첨부 파일도 KV 에서 지우되, 실패해도 메시지 삭제는 그대로 둔다.
+ */
+async function apiDelete(request, env) {
+  let data = {};
+  try {
+    data = await request.json();
+  } catch (e) {
+    return json({ ok: false, error: "JSON 본문을 읽지 못했어요" }, 400);
+  }
+  if (!data || typeof data !== "object") return json({ ok: false, error: "JSON 본문을 읽지 못했어요" }, 400);
+  const k = cleanRoom(data.k);
+  const id = Number(data.id) || 0;
+  const who = String(data.who || "").trim().slice(0, 32);
+  if (!id) return json({ ok: false, error: "id is required" }, 400);
+  if (!who) return json({ ok: false, error: "who is required" }, 400);
+
+  const room = await readRoom(env, k);
+  const res = applyDelete(room, id, who, nowIso());
+  if (!res.ok) return json({ ok: false, error: res.error }, res.code);
+  try {
+    await writeRoom(env, k, room);
+  } catch (e) {
+    return json({ ok: false, error: "삭제를 저장하지 못했어요" }, 500);
+  }
+
+  // 지운 글의 첨부 파일 정리 — 다른 글이 같은 파일을 쓰지 않으므로 함께 지운다.
+  const files = Array.isArray(res.msg && res.msg.attachments) ? res.msg.attachments : [];
+  for (const a of files) {
+    const fid = cleanFileId(a && a.id);
+    if (!fid) continue;
+    try {
+      await env.ROOM_KV.delete(fileKey(k, fid));
+    } catch (e) {
+      /* 파일 정리 실패는 삭제 결과에 영향 없음(90일 뒤 스스로 만료) */
+    }
+  }
+
+  return json({ ok: true, id: res.id, drev: res.drev });
 }
 
 async function apiStatus(url, env) {
