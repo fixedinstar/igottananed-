@@ -186,6 +186,11 @@ def init_db():
         cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
         if "attachments" not in cols:
             conn.execute("ALTER TABLE messages ADD COLUMN attachments TEXT")
+        # 2026-12-07: 메시지 수정 — 고친 시각과 수정 번호(방마다 1부터).
+        if "edited_at" not in cols:
+            conn.execute("ALTER TABLE messages ADD COLUMN edited_at TEXT")
+        if "edited_rev" not in cols:
+            conn.execute("ALTER TABLE messages ADD COLUMN edited_rev INTEGER")
 
 
 init_db()
@@ -224,6 +229,13 @@ def save_message(room, who, text, attachments=None):
 
 def msg_from_row(row):
     msg = {"id": row["id"], "who": row["who"], "text": row["text"], "ts": row["ts"]}
+    try:
+        if row["edited_at"]:
+            msg["edited_at"] = row["edited_at"]
+        if row["edited_rev"]:
+            msg["edited_rev"] = row["edited_rev"]
+    except (IndexError, KeyError):
+        pass
     try:
         raw = row["attachments"]
     except (IndexError, KeyError):
@@ -720,15 +732,35 @@ def api_msgs():
     except (TypeError, ValueError):
         since = 0
 
+    try:
+        esince = int(request.args.get("esince", "0"))
+    except (TypeError, ValueError):
+        esince = 0
+
     with conn_ctx() as conn:
         rows = [
             msg_from_row(r)
             for r in conn.execute(
-                "SELECT id, who, text, ts, attachments FROM messages "
+                "SELECT id, who, text, ts, attachments, edited_at, edited_rev FROM messages "
                 "WHERE room=? AND id>? ORDER BY id ASC LIMIT 300",
                 (room, since),
             )
         ]
+        # 지난 폴링 뒤에 고쳐진 글 — 화면이 말풍선 글자만 바꾼다.
+        edits = [
+            {
+                "id": r["id"], "text": r["text"],
+                "edited_at": r["edited_at"], "edited_rev": r["edited_rev"],
+            }
+            for r in conn.execute(
+                "SELECT id, text, edited_at, edited_rev FROM messages "
+                "WHERE room=? AND edited_rev>? ORDER BY edited_rev ASC LIMIT 200",
+                (room, esince),
+            )
+        ]
+        erev = conn.execute(
+            "SELECT COALESCE(MAX(edited_rev), 0) FROM messages WHERE room=?", (room,)
+        ).fetchone()[0]
         members = members_of(conn, room)
 
     return jsonify(
@@ -736,6 +768,8 @@ def api_msgs():
         room=room,
         members=members,
         msgs=rows,
+        edits=edits,
+        erev=erev or 0,
         configured_ais=configured_ais(),
         now=now_iso(),
     )
@@ -751,6 +785,52 @@ def api_status():
         ais=ai_overview(),
         configured_ais=configured_ais(),
         now=now_iso(),
+    )
+
+
+@app.post("/api/edit")
+def api_edit():
+    """메시지 수정 — 내가 쓴 글의 글자만 바꾼다(첨부·시각 그대로, AI 재호출 없음)."""
+    data = request.get_json(silent=True) or {}
+    room = clean_room(data.get("k"))
+    who = str(data.get("who") or "").strip()[:32]
+    try:
+        mid = int(data.get("id"))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="id is required"), 400
+    text = str(data.get("text") or "").strip()[:MAX_TEXT]
+    if not who:
+        return jsonify(ok=False, error="who is required"), 400
+
+    with conn_ctx() as conn:
+        row = conn.execute(
+            "SELECT id, who, text, ts, attachments, edited_at, edited_rev FROM messages WHERE room=? AND id=?",
+            (room, mid),
+        ).fetchone()
+        if not row:
+            return jsonify(ok=False, error="그 메시지를 찾지 못했어요"), 404
+        if row["who"] != who:
+            return jsonify(ok=False, error="내가 쓴 글만 고칠 수 있어요"), 403
+        has_files = bool(row["attachments"])
+        if not text and not has_files:
+            return jsonify(ok=False, error="내용을 비울 수는 없어요"), 400
+        erev = conn.execute(
+            "SELECT COALESCE(MAX(edited_rev), 0) FROM messages WHERE room=?", (room,)
+        ).fetchone()[0] or 0
+        if text == row["text"]:
+            return jsonify(ok=True, msg=msg_from_row(row), changed=False, erev=erev)
+        erev += 1
+        at = now_iso()
+        conn.execute(
+            "UPDATE messages SET text=?, edited_at=?, edited_rev=? WHERE room=? AND id=?",
+            (text, at, erev, room, mid),
+        )
+
+    return jsonify(
+        ok=True,
+        msg={"id": mid, "who": who, "text": text, "edited_at": at, "edited_rev": erev},
+        changed=True,
+        erev=erev,
     )
 
 
