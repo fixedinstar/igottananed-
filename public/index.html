@@ -129,21 +129,27 @@
   .meta .who{font-size:12.5px; font-weight:700}
   .meta .time{font-size:10.5px; color:var(--faint)}
   /* (수정됨) 표시와 수정·삭제 버튼 — 내가 보낸 글에 늘 보이게(마우스를 올리지 않아도).
-     2026-12-07 "메세지 수정 어떻게 하는 거야. 안되는거 같은데? 삭제버튼도 넣어주고" */
+     2026-12-07 "메세지 수정 어떻게 하는 거야. 안되는거 같은데? 삭제버튼도 넣어주고"
+     2026-12-08 "수정·삭제가 글자처럼 보여서 버튼인 줄 모르겠다" — 테두리·배경 있는 알약형 버튼으로 */
   .meta .edited{font-size:10.5px; color:var(--faint)}
   .meta .edited[hidden]{display:none}
   .meta .act-btn{
-    font-size:10.5px; color:var(--faint); padding:2px 7px; border-radius:6px;
-    opacity:.7; transition:opacity .12s, color .12s, background .12s;
+    font-size:11px; font-weight:600; color:var(--sub); background:var(--surface);
+    border:1px solid var(--line); padding:2px 8px; border-radius:999px; line-height:1.4;
+    cursor:pointer; align-self:center;
+    transition:color .12s, background .12s, border-color .12s;
   }
-  .meta .act-btn:hover, .meta .act-btn:focus-visible{opacity:1}
+  .meta .act-btn:active{opacity:.75}
+  .meta .act-btn:focus-visible{outline:2px solid var(--accent); outline-offset:1px}
   .msg:not(.editable) .edit-btn{display:none}
-  .msg .edit-btn:hover{color:var(--accent); background:var(--surface)}
+  .msg .edit-btn:hover{color:var(--accent); border-color:var(--accent)}
   /* 삭제 — 내 글에는 늘 보이고, 방 주인(연주)은 남의 글도 지울 수 있다 */
   .msg:not(.deletable) .del-btn{display:none}
-  .msg .del-btn:hover{color:#d05555; background:var(--surface)}
-  html[data-theme="dark"] .msg .del-btn:hover{color:#ef7d7d}
-  @media (hover: none){ .msg.editable .act-btn, .msg.deletable .del-btn{padding:3px 9px} }
+  .meta .del-btn{color:#d05555; border-color:rgba(208,85,85,.38)}
+  .msg .del-btn:hover{color:#d05555; background:rgba(208,85,85,.10); border-color:rgba(208,85,85,.6)}
+  html[data-theme="dark"] .meta .del-btn{color:#ef7d7d; border-color:rgba(239,125,125,.38)}
+  html[data-theme="dark"] .msg .del-btn:hover{color:#ef7d7d; background:rgba(239,125,125,.12); border-color:rgba(239,125,125,.6)}
+  @media (hover: none){ .msg.editable .act-btn, .msg.deletable .del-btn{padding:4px 10px} }
 
   /* 삭제 확인 — 말풍선 아래에 한 줄로 묻고 바로 지운다(실수로 지우지 않게) */
   .del-confirm{

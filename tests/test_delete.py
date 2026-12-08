@@ -167,8 +167,12 @@ def main():
     check("d.deleted" in page, "폴링이 지워진 글을 반영한다")
     check('className = "act-btn del-btn"' in page, "삭제 버튼")
     check(".msg:not(.deletable) .del-btn{display:none}" in page, "지울 수 있는 글에만 삭제 버튼")
-    check("opacity:.7" in page and "opacity:0; transition:opacity .12s, color .12s, background .12s" not in page,
-          "수정 버튼이 마우스를 올리지 않아도 보인다(opacity:0 아님)")
+    act = page[page.index(".meta .act-btn{"):]
+    act = act[:act.index("}")]
+    check("border:1px solid var(--line)" in act and "border-radius:999px" in act and "opacity" not in act,
+          "수정 버튼이 테두리 있는 알약형이고 늘 보인다(투명도로 숨기지 않음)")
+    check(".meta .del-btn{color:#d05555; border-color:rgba(208,85,85,.38)}" in page,
+          "삭제 버튼은 붉은 테두리")
     check("del-confirm" in page and "이 메시지를 지울까요?" in page, "지우기 전 한 번 묻는다")
 
     print("[10] 페이지 스크립트 문법")
