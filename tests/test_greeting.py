@@ -64,7 +64,7 @@ def main():
           "server.py 는 SYSTEM_PROMPT 만으로 system 을 만든다")
 
     print("[4] 배포 확인용 BUILD 는 새 빌드")
-    check('const BUILD = "2026-12-12-greet-removed"' in worker, "BUILD 2026-12-12-greet-removed")
+    check('const BUILD = "2026-12-12-para-format"' in worker, "BUILD 2026-12-12-para-format")
 
     print("[5] 없애면 안 되는 것은 그대로")
     check("function quotaNotice(" in worker, "무료 한도 마지막 인사(quotaNotice)는 남아 있다")

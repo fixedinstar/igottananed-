@@ -139,7 +139,9 @@ def main():
     api = api[:api.index("\n}\n", api.index("return json({ ok: true, msg: res.msg"))]
     check("generateReplies" not in api and "askProvider" not in api, "수정은 AI를 부르지 않는다")
     check("edits: editsSince(room, esince)" in src, "/api/msgs 가 edits 를 함께 준다")
-    check("const BUILD = \"2026-12-12-greet-removed\"" in src, "BUILD 2026-12-12-greet-removed")
+    build = re.search(r'const BUILD = "([^"]+)"', src)
+    check(bool(build) and build.group(1).startswith("2026-12-12"),
+          "BUILD 는 이번 배포 표시", build.group(1) if build else "없음")
 
     with open(PAGE, encoding="utf-8") as f:
         page = f.read()

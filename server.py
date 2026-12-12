@@ -146,9 +146,16 @@ SITE_TITLE = "AI Collab Room"
 OPENROUTER_TIMEOUT = float(os.environ.get("OPENROUTER_TIMEOUT", "14"))
 COHERE_TIMEOUT = float(os.environ.get("COHERE_TIMEOUT", "18"))
 
+# 2026-12-12 연주 님: "협업실 대답할 때 문장을 붙여서 대답하니 읽기 불편해. 내용에 맞게 문단을 나누거나
+#   줄바꿈 및 엔터가 필요해." — 한 덩어리로 붙이지 말고 내용에 맞게 문단·빈 줄로 나눠 쓰라고 지시한다.
+#   (핵심 기조는 그대로: 한국어, 6문장 이내.) 화면 말풍선은 white-space:pre-wrap 이라 줄바꿈이 그대로 보인다.
 SYSTEM_PROMPT = (
-    "너는 AI 협업실의 {name}이야. 최근 대화를 보고 핵심만 간결하게 답해 줘. "
-    "답은 한국어로, 6문장 이내로."
+    "너는 AI 협업실의 {name}이야. 최근 대화를 보고 핵심만 간결하게, 한국어로 6문장 이내로 답해. "
+    "문장을 한 덩어리로 이어 붙이지 말고, 내용과 주제가 바뀌는 곳에서 문단을 나눠 써. "
+    "문단 사이에는 빈 줄(엔터 두 번)을 넣고, 한 문단은 1~2문장으로 짧게. "
+    "나열할 것이 있으면 항목마다 새 줄에 '• '를 붙여 적어. 문장마다 줄을 바꾸지는 마. "
+    "굵게(**)·제목(#) 같은 마크다운 기호는 쓰지 말고 줄바꿈만으로 읽기 좋게 정리해. "
+    "짧게 답할 일이면 한두 문단이면 충분해."
 )
 
 app = Flask(__name__, static_folder=os.path.join(BASE_DIR, "public"), static_url_path="")
