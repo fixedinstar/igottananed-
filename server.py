@@ -693,49 +693,6 @@ def clean_reply(name, text):
     return text
 
 
-# ---------------------------------------------------------------- 아침 인사 규칙
-# 연주 님 규칙(2026-12-07): "오전 8시 이후 첫 응답에는 안녕하세요·좋은 아침입니다, 그 후에는 제외".
-# 시각은 한국 시간 고정이고, '그 AI가 오늘 8시 이후 이 방에서 말했는가'를 DB 기록으로 본다.
-KST = datetime.timezone(datetime.timedelta(hours=9))
-GREETING_START_HOUR = 8
-GREETING_SAMPLE = "안녕하세요, 대표님. 좋은 아침입니다."
-# 실제 답이 아닌 안내문 — "말한 것"으로 세지 않는다.
-AI_NOTICE_RE = re.compile(r"(응답을 가져오지 못했어요|답장할 수 없어요|다시 뵙겠습니다)")
-
-
-def greeting_instruction(room, name, now=None):
-    """이번 답에 붙일 인사 지시 한 줄(system 프롬프트 뒤에 붙는다)."""
-    now = now or datetime.datetime.now(KST)
-    if now.hour < GREETING_START_HOUR:
-        return (
-            "[인사 규칙] 지금은 한국 시간 오전 8시 전이야. \"안녕하세요\"·\"좋은 아침입니다\" 같은 "
-            "인사말이나 첫인사 없이 바로 본론부터 답해."
-        )
-    morning = now.replace(hour=GREETING_START_HOUR, minute=0, second=0, microsecond=0)
-    with conn_ctx() as conn:
-        rows = conn.execute(
-            "SELECT who, text, ts FROM messages WHERE room=? ORDER BY id DESC LIMIT 200", (room,)
-        ).fetchall()
-    for row in rows:
-        if row["who"] != name:
-            continue
-        try:
-            ts = datetime.datetime.fromisoformat(row["ts"])
-        except (TypeError, ValueError):
-            continue
-        if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=KST)
-        if ts >= morning and not AI_NOTICE_RE.search(row["text"] or ""):
-            return (
-                "[인사 규칙] 오늘 오전 8시 이후 이 방에서 이미 인사했어. \"안녕하세요\" 같은 인사말 없이 "
-                "바로 본론부터 답해."
-            )
-    return (
-        f"[인사 규칙] 지금은 한국 시간 오전 {GREETING_START_HOUR}시가 지났고, 오늘 이 방에서 네가 처음 답하는 차례야. "
-        f"답은 \"{GREETING_SAMPLE}\" 같은 짧은 아침 인사 한 문장으로 시작하고 바로 본론으로 이어 가. 인사는 이번 한 번만."
-    )
-
-
 def reply_in_background(room, who, text, names, history):
     """백그라운드에서 AI 답장을 받아 방에 저장."""
     for name in names:
@@ -743,7 +700,8 @@ def reply_in_background(room, who, text, names, history):
         if not cfg:
             save_message(room, name, missing_note(name))
             continue
-        system = SYSTEM_PROMPT.format(name=name) + "\n\n" + greeting_instruction(room, name)
+        # 인사 지시 없이 기본 프롬프트 그대로 부른다(2026-12-12 인사 규칙 제거).
+        system = SYSTEM_PROMPT.format(name=name)
         prompt = build_prompt(history, who, text, name)
         try:
             reply = clean_reply(name, ASKERS[name](cfg, system, prompt))

@@ -55,13 +55,9 @@
  *     지금 수정 번호(erev)를 준다. 화면은 3초 폴링에서 이 둘만 받아 지난 말풍선 글자만 바꾼다
  *     (전체를 다시 받지 않아 가볍고, 스크롤·읽던 위치가 그대로).
  *
- * 2026-12-07: 아침 인사 규칙(연주 님 요청 "오전 8시 이후 첫 응답에는 인사, 그 뒤에는 안녕하세요 제외").
- *   AI를 부를 때마다 한국 시간(UTC+9)으로 지금이 8시를 넘었는지, 그 AI가 오늘 8시 이후 이 방에서
- *   이미 말했는지를 보고 system 프롬프트에 인사 지시를 한 줄 넣는다.
- *     - 8시 이후 + 오늘 아직 말 안 함 → "안녕하세요, 대표님. 좋은 아침입니다." 같은 아침 인사로 시작
- *     - 8시 이후 + 이미 말함        → 인사말 없이 본론부터
- *     - 8시 전                     → 인사말 없이 본론부터
- *   오류 안내("…응답을 가져오지 못했어요")와 한도 안내("…다시 뵙겠습니다!")는 말한 것으로 치지 않는다.
+ * 2026-12-12: 아침 인사 규칙 제거(연주 님 요청 "협업실 애들 인사문구 없애줘. 세팅값 없게 해.").
+ *   2026-12-07 에 넣었던 인사 프롬프트 지시와, 인사 여부를 따지던 상태(한국 시간 8시·오늘 말했는지)를
+ *   모두 뺐다. 이제 답은 SYSTEM_PROMPT 만으로 만들고, /health 에도 인사 세팅을 싣지 않는다.
  *
  * 2026-12-07: 메시지 삭제(연주 님 요청 "삭제버튼도 넣어주고").
  *   POST /api/delete {k,id,who} → 쓴 사람(msg.who === who) 또는 방 주인(연주)이 지울 수 있다.
@@ -73,7 +69,7 @@
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
-const BUILD = "2026-12-07-greet-del-2";
+const BUILD = "2026-12-12-greet-removed";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -211,7 +207,6 @@ export default {
           max_attachments: MAX_ATTACHMENTS,
           edit: true,
           delete: true,
-          greeting: "kst-08:00-first-reply",
         });
       }
       if (path.startsWith("/ai/") && request.method === "GET") return await aiView(url, env, path.slice(4));
@@ -856,9 +851,8 @@ function quotaNotice(name, err) {
 function askProvider(env, name, allMsgs, who, text) {
   const cfg = providerConfig(env, name);
   if (!cfg) return Promise.resolve({ who: name, text: noteFor(name) });
-  // 한국 시간 8시 이후 첫 답이면 아침 인사를 넣고, 그 뒤에는 인사말을 빼라고 프롬프트에 한 줄 더한다.
-  const rule = greetingRule(name, allMsgs, nowIso());
-  const system = SYSTEM_PROMPT.replace("{name}", name) + "\n\n" + rule.instruction;
+  // 인사 지시 없이 기본 프롬프트 그대로 부른다(2026-12-12 인사 규칙 제거).
+  const system = SYSTEM_PROMPT.replace("{name}", name);
   // AI 마다 읽을 구간이 다르다 — 자기 마지막 발언 이후를 읽어, 빠졌던 동안의 대화를 따라잡는다.
   const history = historyFor(name, allMsgs);
   const prompt = buildPrompt(history, who, text, name);
@@ -892,86 +886,6 @@ async function generateReplies(env, k, who, text, names, allMsgs) {
   } catch (e) {
     /* KV 쓰기 실패는 조용히 무시 — 다음 폴링에 영향 없음 */
   }
-}
-
-/* ------------------------------------------------ 아침 인사 규칙 */
-/**
- * 연주 님 규칙(2026-12-07): "오전 8시 이후 첫 응답에는 안녕하세요·좋은 아침입니다와 같은 인사문구,
- * 그 후에는 안녕하세요 제외".
- *  - 시각은 한국 시간(UTC+9) 고정 — 서버(Workers)는 UTC로 돌아간다.
- *  - '그 AI가 오늘 8시 이후 이 방에서 말했는가'를 방의 대화(msgs)로 본다.
- *    오류 안내와 한도 안내는 말한 것으로 치지 않는다(둘 다 실제 답이 아니라서).
- */
-const KST_OFFSET_MINUTES = 9 * 60;
-const GREETING_START_HOUR = 8;
-const GREETING_SAMPLE = "안녕하세요, 대표님. 좋은 아침입니다.";
-// 실제 답이 아닌 안내문 — "말한 것"으로 세지 않는다.
-const AI_NOTICE_RE = /(응답을 가져오지 못했어요|답장할 수 없어요|다시 뵙겠습니다)/;
-
-/** 어떤 시각의 한국 시간 날짜(YYYY-MM-DD)·시·분. */
-function kstStamp(at) {
-  const d = new Date(at == null ? Date.now() : at);
-  if (isNaN(d.getTime())) return { date: "", hour: 0, minute: 0 };
-  const k = new Date(d.getTime() + KST_OFFSET_MINUTES * 60000);
-  return { date: k.toISOString().slice(0, 10), hour: k.getUTCHours(), minute: k.getUTCMinutes() };
-}
-
-/** 그날 한국 시간 08:00 의 UTC 밀리초 — 이보다 늦은 글이 '오늘 아침 이후'의 말이다. */
-function kstMorningMs(at) {
-  const k = kstStamp(at);
-  const y = Number(k.date.slice(0, 4));
-  const m = Number(k.date.slice(5, 7));
-  const d = Number(k.date.slice(8, 10));
-  return Date.UTC(y, m - 1, d, GREETING_START_HOUR, 0, 0) - KST_OFFSET_MINUTES * 60000;
-}
-
-function isAiNotice(text) {
-  return AI_NOTICE_RE.test(String(text || ""));
-}
-
-/** 이 AI가 오늘 8시 이후 이 방에서 (안내문이 아닌) 말을 남겼는가. */
-function spokeSinceMorning(name, allMsgs, at) {
-  const from = kstMorningMs(at);
-  return (Array.isArray(allMsgs) ? allMsgs : []).some((m) => {
-    if (!m || m.who !== name || !m.ts) return false;
-    const t = Date.parse(m.ts);
-    return !isNaN(t) && t >= from && !isAiNotice(m.text);
-  });
-}
-
-/**
- * 이번 답에 붙일 인사 지시.
- *   greet=true  → 오늘 8시 이후 첫 답: 아침 인사로 시작
- *   greet=false → 인사 없이 본론 (이유: before-eight · already-greeted)
- */
-function greetingRule(name, allMsgs, at) {
-  const when = at == null ? Date.now() : at;
-  const k = kstStamp(when);
-  if (k.hour < GREETING_START_HOUR) {
-    return {
-      greet: false,
-      reason: "before-eight",
-      instruction:
-        "[인사 규칙] 지금은 한국 시간 오전 8시 전이야. \"안녕하세요\"·\"좋은 아침입니다\" 같은 " +
-        "인사말이나 첫인사 없이 바로 본론부터 답해.",
-    };
-  }
-  if (spokeSinceMorning(name, allMsgs, when)) {
-    return {
-      greet: false,
-      reason: "already-greeted",
-      instruction:
-        "[인사 규칙] 오늘 오전 8시 이후 이 방에서 이미 인사했어. \"안녕하세요\" 같은 인사말 없이 " +
-        "바로 본론부터 답해.",
-    };
-  }
-  return {
-    greet: true,
-    reason: "first-after-eight",
-    instruction:
-      `[인사 규칙] 지금은 한국 시간 오전 ${GREETING_START_HOUR}시가 지났고, 오늘 이 방에서 네가 처음 답하는 차례야. ` +
-      `답은 "${GREETING_SAMPLE}" 같은 짧은 아침 인사 한 문장으로 시작하고 바로 본론으로 이어 가. 인사는 이번 한 번만.`,
-  };
 }
 
 /* ------------------------------------------------ 메시지 수정 */
