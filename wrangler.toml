@@ -8,10 +8,6 @@ workers_dev = true
 directory = "./public"
 binding = "ASSETS"
 
-# 주 1회 자동 공지 체크 (매주 월요일 오전 9시 KST = UTC 00:00)
-[triggers]
-crons = ["0 0 * * 1"]
-
 # Cloudflare Workers AI (@클플) — 시크릿이 아니라 바인딩으로 켜집니다.
 # 무료 플랜에 하루 뉴런 한도가 있고, 키 발급 없이 바로 부를 수 있습니다.
 # 모델을 바꾸려면 WORKERS_AI_MODEL 일반 변수를 지정하세요(기본 @cf/meta/llama-3.3-70b-instruct-fp8-fast).
