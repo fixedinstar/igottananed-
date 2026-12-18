@@ -69,7 +69,7 @@
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
-const BUILD = "2026-12-12-para-format";
+const BUILD = "2026-12-18-notice";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -201,6 +201,9 @@ export default {
       if (path === "/api/send" && request.method === "POST") return await apiSend(request, env, ctx);
       if (path === "/api/edit" && request.method === "POST") return await apiEdit(request, env);
       if (path === "/api/delete" && request.method === "POST") return await apiDelete(request, env);
+      if (path === "/api/notice/add" && request.method === "POST") return await apiNoticeAdd(request, env);
+      if (path === "/api/notice/delete" && request.method === "POST") return await apiNoticeDelete(request, env);
+      if (path === "/api/notice/check" && request.method === "POST") return await apiNoticeCheck(request, env, ctx);
       if (path === "/api/upload" && request.method === "POST") return await apiUpload(request, env);
       if (path === "/api/file" && request.method === "GET") return await apiFile(request, env);
       if (path === "/health") {
@@ -215,6 +218,7 @@ export default {
           max_attachments: MAX_ATTACHMENTS,
           edit: true,
           delete: true,
+          notice: true,
         });
       }
       if (path.startsWith("/ai/") && request.method === "GET") return await aiView(url, env, path.slice(4));
@@ -224,6 +228,10 @@ export default {
 
     // 정적 파일(public/index.html 등)은 Assets 바인딩이 처리
     return env.ASSETS.fetch(request);
+  },
+
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runNoticeCheck(env, "main", false));
   },
 };
 
@@ -547,10 +555,20 @@ function historyFor(name, all) {
   return rows;
 }
 
-function buildPrompt(history, who, text, name) {
+function formatNoticesBlock(notices) {
+  if (!Array.isArray(notices) || !notices.length) return "";
+  const items = notices.map((n, idx) => {
+    const who = n.who ? ` (${n.who})` : "";
+    return `${idx + 1}. ${n.text}${who}`;
+  });
+  return `[방 공지사항 (Notice) — 놓치면 안 되는 사항]\n${items.join("\n")}\n\n`;
+}
+
+function buildPrompt(history, who, text, name, notices) {
+  const noticeBlock = formatNoticesBlock(notices);
   const lines = history.map((m) => `${m.who}: ${m.text}`);
   const convo = lines.length ? lines.join("\n") : "(아직 대화가 없어요)";
-  return `최근 대화:\n${convo}\n\n새 메시지 — ${who}: ${text}\n\n위 흐름을 이어서 ${name}로서 답해 줘.`;
+  return `${noticeBlock}최근 대화:\n${convo}\n\n새 메시지 — ${who}: ${text}\n\n위 흐름을 이어서 ${name}로서 답해 줘.`;
 }
 
 function cleanReply(name, text) {
@@ -856,14 +874,14 @@ function quotaNotice(name, err) {
   return said[kind] || said.any || `${name} 무료 한도에 걸렸어요. 한도가 풀릴 예정이니 그때 다시 뵙겠습니다!`;
 }
 
-function askProvider(env, name, allMsgs, who, text) {
+function askProvider(env, name, allMsgs, who, text, notices) {
   const cfg = providerConfig(env, name);
   if (!cfg) return Promise.resolve({ who: name, text: noteFor(name) });
   // 인사 지시 없이 기본 프롬프트 그대로 부른다(2026-12-12 인사 규칙 제거).
   const system = SYSTEM_PROMPT.replace("{name}", name);
   // AI 마다 읽을 구간이 다르다 — 자기 마지막 발언 이후를 읽어, 빠졌던 동안의 대화를 따라잡는다.
   const history = historyFor(name, allMsgs);
-  const prompt = buildPrompt(history, who, text, name);
+  const prompt = buildPrompt(history, who, text, name, notices);
 
   const asker = ASKERS[name] || askOpenRouter;
   const task = asker(cfg, system, prompt);
@@ -885,15 +903,104 @@ function askProvider(env, name, allMsgs, who, text) {
 }
 
 /** waitUntil 안에서 돌아가는 답장 생성 — 끝나면 한 번에 저장. allMsgs 는 방의 전체 대화. */
-async function generateReplies(env, k, who, text, names, allMsgs) {
+async function generateReplies(env, k, who, text, names, allMsgs, notices) {
   const results = await Promise.all(
-    names.map((name) => askProvider(env, name, allMsgs, who, text))
+    names.map((name) => askProvider(env, name, allMsgs, who, text, notices))
   );
   try {
     await appendMessages(env, k, results);
   } catch (e) {
     /* KV 쓰기 실패는 조용히 무시 — 다음 폴링에 영향 없음 */
   }
+}
+
+/* ------------------------------------------------ 공지 (Notice) */
+const MAX_NOTICES = 50;
+const NOTICE_CHECK_INTERVAL_MS = 6 * 24 * 60 * 60 * 1000; // 최소 주 1회(6일 이상 경과 시 실행)
+
+function applyNoticeAdd(room, who, text, msgId, by, at) {
+  const cleanText = String(text || "").trim().slice(0, MAX_TEXT);
+  if (!cleanText) return { ok: false, code: 400, error: "공지 내용을 입력해 주세요" };
+  if (!Array.isArray(room.notices)) room.notices = [];
+  const mid = msgId ? Number(msgId) : null;
+  if (mid) {
+    const existing = room.notices.find((n) => n && Number(n.msg_id) === mid);
+    if (existing) {
+      return { ok: true, notice: existing, duplicate: true, nrev: Number(room.nrev) || 0 };
+    }
+  }
+  const nseq = (Number(room.nseq) || 0) + 1;
+  const nrev = (Number(room.nrev) || 0) + 1;
+  const notice = {
+    id: nseq,
+    text: cleanText,
+    who: String(who || "").trim().slice(0, 32) || "연주",
+    msg_id: mid,
+    by: String(by || "연주").trim().slice(0, 32) || "연주",
+    ts: at || nowIso(),
+  };
+  room.nseq = nseq;
+  room.nrev = nrev;
+  room.notices.push(notice);
+  if (room.notices.length > MAX_NOTICES) room.notices = room.notices.slice(-MAX_NOTICES);
+  return { ok: true, notice: notice, duplicate: false, nrev: nrev };
+}
+
+function applyNoticeDelete(room, id) {
+  const nid = Number(id) || 0;
+  if (!nid) return { ok: false, code: 400, error: "id is required" };
+  if (!Array.isArray(room.notices)) room.notices = [];
+  const idx = room.notices.findIndex((n) => n && Number(n.id) === nid);
+  if (idx < 0) return { ok: false, code: 404, error: "그 공지를 찾지 못했어요" };
+  room.notices.splice(idx, 1);
+  const nrev = (Number(room.nrev) || 0) + 1;
+  room.nrev = nrev;
+  return { ok: true, id: nid, nrev: nrev };
+}
+
+async function runNoticeCheck(env, k, force = false) {
+  const room = await readRoom(env, k);
+  const notices = Array.isArray(room.notices) ? room.notices : [];
+  if (!notices.length) return { ok: true, skipped: "no_notices" };
+
+  if (!force && room.last_notice_check) {
+    const lastMs = Date.parse(room.last_notice_check);
+    if (Number.isFinite(lastMs) && Date.now() - lastMs < NOTICE_CHECK_INTERVAL_MS) {
+      return { ok: true, skipped: "recent", last_notice_check: room.last_notice_check };
+    }
+  }
+
+  const names = configuredAis(env);
+  if (!names.length) return { ok: true, skipped: "no_ais" };
+
+  const noticeBlock = formatNoticesBlock(notices);
+  const checkPrompt =
+    `${noticeBlock}[정기 공지 체크]\n` +
+    `등록된 공지사항(Notice)을 확인하고, 놓치지 말아야 할 핵심 사항을 숙지했음을 1~2문장으로 간결하게 새 로그로 남겨 줘.`;
+
+  const results = await Promise.all(
+    names.map((name) => {
+      const cfg = providerConfig(env, name);
+      if (!cfg) return Promise.resolve(null);
+      const system = SYSTEM_PROMPT.replace("{name}", name);
+      const asker = ASKERS[name] || askOpenRouter;
+      return asker(cfg, system, checkPrompt)
+        .then((reply) => {
+          const cleaned = cleanReply(name, reply);
+          return cleaned ? { who: name, text: `[공지 체크] ${cleaned}` } : null;
+        })
+        .catch(() => null);
+    })
+  );
+
+  const valid = results.filter(Boolean);
+  const freshRoom = await readRoom(env, k);
+  freshRoom.last_notice_check = nowIso();
+  await writeRoom(env, k, freshRoom);
+  if (valid.length) {
+    await appendMessages(env, k, valid);
+  }
+  return { ok: true, count: valid.length, last_notice_check: freshRoom.last_notice_check };
 }
 
 /* ------------------------------------------------ 메시지 수정 */
@@ -986,6 +1093,8 @@ async function apiMsgs(url, env) {
   );
   const erev = Number(room.erev) || 0;
   const drev = Number(room.drev) || 0;
+  const nrev = Number(room.nrev) || 0;
+  const notices = Array.isArray(room.notices) ? room.notices : [];
 
   return json({
     ok: true,
@@ -998,9 +1107,57 @@ async function apiMsgs(url, env) {
     // 지난 폴링 뒤에 지워진 글 — 화면이 그 말풍선을 지운다(다른 탭·폰도 새로고침 없이).
     deleted: deletedSince(room, dsince),
     drev: drev,
+    notices: notices,
+    nrev: nrev,
+    last_notice_check: room.last_notice_check || null,
     configured_ais: configuredAis(env),
     now: nowIso(),
   });
+}
+
+async function apiNoticeAdd(request, env) {
+  let data = {};
+  try {
+    data = await request.json();
+  } catch (e) {
+    return json({ ok: false, error: "JSON 본문을 읽지 못했어요" }, 400);
+  }
+  const k = cleanRoom(data.k);
+  const room = await readRoom(env, k);
+  const res = applyNoticeAdd(room, data.who, data.text, data.msg_id, data.by, nowIso());
+  if (!res.ok) return json({ ok: false, error: res.error }, res.code);
+  if (!res.duplicate) {
+    await writeRoom(env, k, room);
+  }
+  return json({ ok: true, notice: res.notice, duplicate: res.duplicate, nrev: res.nrev, notices: room.notices || [] });
+}
+
+async function apiNoticeDelete(request, env) {
+  let data = {};
+  try {
+    data = await request.json();
+  } catch (e) {
+    return json({ ok: false, error: "JSON 본문을 읽지 못했어요" }, 400);
+  }
+  const k = cleanRoom(data.k);
+  const room = await readRoom(env, k);
+  const res = applyNoticeDelete(room, data.id);
+  if (!res.ok) return json({ ok: false, error: res.error }, res.code);
+  await writeRoom(env, k, room);
+  return json({ ok: true, id: res.id, nrev: res.nrev, notices: room.notices || [] });
+}
+
+async function apiNoticeCheck(request, env, ctx) {
+  let data = {};
+  try {
+    data = await request.json();
+  } catch (e) {
+    data = {};
+  }
+  const k = cleanRoom(data.k);
+  const force = data.force !== false;
+  ctx.waitUntil(runNoticeCheck(env, k, force));
+  return json({ ok: true, started: true });
 }
 
 /**
@@ -1134,9 +1291,10 @@ async function apiSend(request, env, ctx) {
   const userMsg = saved[0];
   const savedNotices = saved.slice(1);
 
+  const notices = Array.isArray(room.notices) ? room.notices : [];
   if (pending.length) {
     // 사용자의 전송은 즉시 끝내고, 답장은 화면의 3초 폴링이 가져간다.
-    ctx.waitUntil(generateReplies(env, k, who, promptText, pending, allHistory));
+    ctx.waitUntil(generateReplies(env, k, who, promptText, pending, allHistory, notices));
   }
 
   return json({

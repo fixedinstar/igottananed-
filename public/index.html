@@ -141,6 +141,8 @@
   }
   .meta .act-btn:active{opacity:.75}
   .meta .act-btn:focus-visible{outline:2px solid var(--accent); outline-offset:1px}
+  .meta .notice-btn:hover{color:var(--accent); border-color:var(--accent)}
+  .meta .notice-btn.pinned{color:var(--accent); border-color:color-mix(in srgb, var(--accent) 55%, var(--line)); background:var(--accent-soft)}
   .msg:not(.editable) .edit-btn{display:none}
   .msg .edit-btn:hover{color:var(--accent); border-color:var(--accent)}
   /* 삭제 — 내 글에는 늘 보이고, 방 주인(연주)은 남의 글도 지울 수 있다 */
@@ -149,7 +151,43 @@
   .msg .del-btn:hover{color:#d05555; background:rgba(208,85,85,.10); border-color:rgba(208,85,85,.6)}
   html[data-theme="dark"] .meta .del-btn{color:#ef7d7d; border-color:rgba(239,125,125,.38)}
   html[data-theme="dark"] .msg .del-btn:hover{color:#ef7d7d; background:rgba(239,125,125,.12); border-color:rgba(239,125,125,.6)}
-  @media (hover: none){ .msg.editable .act-btn, .msg.deletable .del-btn{padding:4px 10px} }
+  @media (hover: none){ .meta .act-btn{padding:4px 10px} }
+
+  /* Notice 버튼 & 모달 */
+  .notice-chip{gap:5px; font-weight:600}
+  .notice-chip .nbadge{
+    display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px;
+    padding:0 5px; border-radius:999px; background:var(--accent); color:#fff; font-size:10.5px; font-weight:700;
+  }
+  .notice-chip .nbadge[hidden]{display:none}
+  .notice-list{display:flex; flex-direction:column; gap:8px; margin-top:10px}
+  .notice-item{
+    border:1px solid var(--line); background:var(--surface-2); border-radius:12px; padding:10px 12px;
+    display:flex; flex-direction:column; gap:6px;
+  }
+  .notice-item-top{display:flex; align-items:center; gap:8px; font-size:11.5px; color:var(--faint)}
+  .notice-item-top b{color:var(--text); font-weight:600}
+  .notice-item-top .n-del{
+    margin-left:auto; font-size:11px; color:#d05555; border:1px solid rgba(208,85,85,.35);
+    border-radius:999px; padding:2px 8px; background:var(--surface);
+  }
+  .notice-item-text{font-size:13.5px; color:var(--text); white-space:pre-wrap; word-break:break-word; line-height:1.5}
+  .notice-add-box{display:flex; flex-direction:column; gap:8px; margin-top:6px}
+  .notice-add-box textarea{
+    width:100%; min-height:64px; resize:vertical; border:1px solid var(--line); border-radius:10px;
+    background:var(--surface); padding:9px 11px; font-size:13.5px; outline:none;
+  }
+  .notice-add-box textarea:focus{border-color:var(--accent)}
+  .notice-add-actions{display:flex; align-items:center; gap:8px; justify-content:space-between}
+  .notice-btn-primary{
+    height:34px; padding:0 14px; border-radius:9px; background:var(--accent); color:#fff;
+    font-size:12.5px; font-weight:600;
+  }
+  .notice-btn-sub{
+    height:34px; padding:0 12px; border-radius:9px; border:1px solid var(--line); background:var(--surface);
+    color:var(--text); font-size:12.5px; font-weight:600;
+  }
+  .notice-btn-primary:disabled, .notice-btn-sub:disabled{opacity:.5}
 
   /* 삭제 확인 — 말풍선 아래에 한 줄로 묻고 바로 지운다(실수로 지우지 않게) */
   .del-confirm{
@@ -403,6 +441,10 @@
         <span><i class="status-dot" id="statusDot"></i><em id="statusText" style="font-style:normal">연결 중…</em></span>
       </div>
       <div class="spacer"></div>
+      <button class="aichip notice-chip" id="noticeBtn" title="방 공지사항 (Notice)">
+        <span>📌 Notice</span>
+        <span class="nbadge" id="noticeBadge" hidden>0</span>
+      </button>
       <button class="aichip" id="aiChip" title="무료 AI 키 상태 · 눌러서 자세히">
         <span class="lights"><i data-ai="제미나이"></i><i data-ai="오픈라우터"></i><i data-ai="코히어"></i><i data-ai="클라우드플레어"></i></span>
         <span class="txt" id="aiChipText">AI 상태 확인 중…</span>
@@ -447,6 +489,26 @@
 </div>
 
 <div class="scrim" id="scrim"></div>
+<aside class="drawer" id="noticeDrawer" aria-label="방 공지사항 Notice">
+  <div class="drawer-head">
+    <b>📌 Notice (공지사항)</b>
+    <button class="x" id="noticeClose" aria-label="닫기">✕</button>
+  </div>
+  <div class="drawer-body">
+    <p>놓치면 안 되는 사항을 여기에 저장해 두면, AI들이 답할 때 항상 참고하고 최소 일주일에 한 번(매주 월요일 오전 9시) 자동으로 공지 체크 로그를 남깁니다.</p>
+    <div class="notice-add-box">
+      <textarea id="noticeInput" placeholder="새 공지사항을 직접 입력하거나, 각 메시지 옆의 [공지] 버튼을 눌러 추가하세요."></textarea>
+      <div class="notice-add-actions">
+        <button class="notice-btn-sub" id="noticeCheckBtn" type="button">🔄 지금 공지 체크</button>
+        <button class="notice-btn-primary" id="noticeAddBtn" type="button">공지 추가</button>
+      </div>
+    </div>
+    <div>
+      <h4>저장된 공지 (<span id="noticeTotal">0</span>)</h4>
+      <div class="notice-list" id="noticeList"></div>
+    </div>
+  </div>
+</aside>
 <aside class="drawer" id="drawer" aria-label="AI 초대 및 호출 링크">
   <div class="drawer-head">
     <b>AI 초대 · 호출</b>
@@ -526,6 +588,8 @@
   const msgRefs = new Map(); // id -> { el, body, bubble, edited, text, who, attachments }
   let editRev = 0;           // 서버의 erev(수정 번호) 중 마지막으로 반영한 값
   let delRev = 0;            // 서버의 drev(삭제 번호) 중 마지막으로 반영한 값
+  let noticeRev = 0;         // 서버의 nrev(공지 번호) 중 마지막으로 반영한 값
+  let roomNotices = [];      // 현재 방 공지 목록
   let openEditor = null;     // 지금 열린 편집기 { id, bubble, box, ta, busy }
   let openDelete = null;     // 지금 열린 삭제 확인 { id, bar }
 
@@ -784,7 +848,15 @@
     delBtn.textContent = "삭제";
     delBtn.setAttribute("aria-label", (m.who || "") + " 메시지 삭제");
     delBtn.addEventListener("click", () => askDelete(m.id));
-    meta.append(who, time, edited, editBtn, delBtn);
+    const noticeMsgBtn = document.createElement("button");
+    noticeMsgBtn.type = "button";
+    noticeMsgBtn.className = "act-btn notice-btn";
+    const isPinned = roomNotices.some(n => Number(n.msg_id) === Number(m.id));
+    noticeMsgBtn.textContent = isPinned ? "공지됨" : "공지";
+    noticeMsgBtn.classList.toggle("pinned", isPinned);
+    noticeMsgBtn.setAttribute("aria-label", (m.who || "") + " 메시지 공지 등록");
+    noticeMsgBtn.addEventListener("click", () => pinMessageNotice(m.id));
+    meta.append(who, time, edited, noticeMsgBtn, editBtn, delBtn);
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
@@ -799,7 +871,7 @@
     el.classList.toggle("deletable", m.who === senderSel.value || senderSel.value === "연주");
     logInner.appendChild(el);
     msgRefs.set(m.id, {
-      el: el, body: body, bubble: bubble, edited: edited,
+      el: el, body: body, bubble: bubble, edited: edited, noticeBtn: noticeMsgBtn,
       text: m.text || "", who: m.who, attachments: m.attachments || [],
     });
 
@@ -1140,6 +1212,8 @@
       if (initial){
         editRev = Number(d.erev) || 0;
         delRev = Number(d.drev) || 0;
+        noticeRev = Number(d.nrev) || 0;
+        setNotices(d.notices || []);
       } else {
         const erev = Number(d.erev) || 0;
         if (erev > editRev){
@@ -1151,6 +1225,11 @@
         if (drev > delRev){
           (d.deleted || []).forEach(x => { if (x && x.id != null) removeMessage(x.id); });
           delRev = drev;
+        }
+        const nrev = Number(d.nrev) || 0;
+        if (nrev !== noticeRev){
+          noticeRev = nrev;
+          setNotices(d.notices || []);
         }
       }
       renderMembers(d.members);
@@ -1564,9 +1643,159 @@
     $("#mentions").appendChild(b);
   });
 
+  /* ---------- Notice (공지사항) ---------- */
+  const noticeDrawer = $("#noticeDrawer");
+  const noticeBadge = $("#noticeBadge");
+  const noticeListEl = $("#noticeList");
+  const noticeTotalEl = $("#noticeTotal");
+  const noticeInput = $("#noticeInput");
+  const noticeAddBtn = $("#noticeAddBtn");
+  const noticeCheckBtn = $("#noticeCheckBtn");
+
+  function setNotices(list){
+    roomNotices = Array.isArray(list) ? list : [];
+    if (noticeBadge){
+      noticeBadge.textContent = String(roomNotices.length);
+      noticeBadge.hidden = roomNotices.length <= 0;
+    }
+    if (noticeTotalEl) noticeTotalEl.textContent = String(roomNotices.length);
+    // 메시지 옆 [공지] 버튼 상태 갱신
+    msgRefs.forEach((ref, id) => {
+      if (!ref || !ref.noticeBtn) return;
+      const pinned = roomNotices.some(n => Number(n.msg_id) === Number(id));
+      ref.noticeBtn.textContent = pinned ? "공지됨" : "공지";
+      ref.noticeBtn.classList.toggle("pinned", pinned);
+    });
+    renderNoticeList();
+  }
+
+  function renderNoticeList(){
+    if (!noticeListEl) return;
+    noticeListEl.textContent = "";
+    if (!roomNotices.length){
+      const empty = document.createElement("div");
+      empty.style.cssText = "font-size:12.5px; color:var(--faint); padding:16px 4px; text-align:center;";
+      empty.textContent = "저장된 공지가 없어요. 놓치면 안 되는 사항을 추가해 보세요.";
+      noticeListEl.appendChild(empty);
+      return;
+    }
+    roomNotices.slice().reverse().forEach(n => {
+      const item = document.createElement("div");
+      item.className = "notice-item";
+      const top = document.createElement("div");
+      top.className = "notice-item-top";
+      const who = document.createElement("b");
+      who.textContent = n.who || "연주";
+      const ts = document.createElement("span");
+      ts.textContent = fmtTime(n.ts);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "n-del";
+      del.textContent = "삭제";
+      del.addEventListener("click", () => deleteNotice(n.id));
+      top.append(who, ts, del);
+
+      const body = document.createElement("div");
+      body.className = "notice-item-text";
+      body.textContent = n.text || "";
+      item.append(top, body);
+      noticeListEl.appendChild(item);
+    });
+  }
+
+  async function addNotice(who, text, msgId){
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    try{
+      const r = await fetch("/api/notice/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          k: roomKey,
+          who: who || senderSel.value,
+          text: clean,
+          msg_id: msgId || null,
+          by: senderSel.value,
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+      noticeRev = Number(d.nrev) || noticeRev;
+      setNotices(d.notices || []);
+      toast(d.duplicate ? "이미 Notice에 등록된 메시지예요" : "Notice에 저장했어요");
+    } catch (err){
+      toast("Notice 저장 실패 · " + String((err && err.message) || "연결 확인"));
+    }
+  }
+
+  function pinMessageNotice(id){
+    const ref = msgRefs.get(id);
+    if (!ref) return;
+    addNotice(ref.who, ref.text, id);
+  }
+
+  async function deleteNotice(id){
+    try{
+      const r = await fetch("/api/notice/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ k: roomKey, id: id }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+      noticeRev = Number(d.nrev) || noticeRev;
+      setNotices(d.notices || []);
+      toast("공지를 삭제했어요");
+    } catch (err){
+      toast("공지 삭제 실패 · " + String((err && err.message) || "연결 확인"));
+    }
+  }
+
+  function openNoticeDrawer(){
+    closeDrawer();
+    noticeDrawer.classList.add("on");
+    scrim.classList.add("on");
+    renderNoticeList();
+  }
+  function closeNoticeDrawer(){
+    noticeDrawer.classList.remove("on");
+  }
+  $("#noticeBtn").addEventListener("click", openNoticeDrawer);
+  $("#noticeClose").addEventListener("click", () => { closeNoticeDrawer(); scrim.classList.remove("on"); });
+  noticeAddBtn.addEventListener("click", async () => {
+    const val = noticeInput.value.trim();
+    if (!val) return;
+    noticeAddBtn.disabled = true;
+    await addNotice(senderSel.value, val, null);
+    noticeInput.value = "";
+    noticeAddBtn.disabled = false;
+  });
+  noticeCheckBtn.addEventListener("click", async () => {
+    if (!roomNotices.length){
+      toast("저장된 공지가 없어요");
+      return;
+    }
+    noticeCheckBtn.disabled = true;
+    try{
+      const r = await fetch("/api/notice/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ k: roomKey, force: true }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+      toast("AI들에게 공지 체크를 요청했어요");
+    } catch (err){
+      toast("공지 체크 실패 · " + String((err && err.message) || "연결 확인"));
+    } finally {
+      noticeCheckBtn.disabled = false;
+    }
+  });
+
   /* ---------- drawer ---------- */
   const drawer = $("#drawer"), scrim = $("#scrim");
   function openDrawer(){
+    closeNoticeDrawer();
     drawer.classList.add("on"); scrim.classList.add("on");
     $("#keyInput").value = roomKey;
     buildLinks();
@@ -1577,7 +1806,7 @@
   $("#inviteBtn").addEventListener("click", openDrawer);
   $("#aiChip").addEventListener("click", openDrawer);
   $("#drawerClose").addEventListener("click", closeDrawer);
-  scrim.addEventListener("click", () => { closeDrawer(); $("#side").classList.remove("on"); });
+  scrim.addEventListener("click", () => { closeDrawer(); closeNoticeDrawer(); $("#side").classList.remove("on"); });
 
   function buildLinks(){
     const origin = location.origin;
