@@ -115,7 +115,7 @@ def main():
         print("  skip ", SKIPS[-1])
 
     print("[5] 배포 확인용 BUILD 는 이번 빌드")
-    check('const BUILD = "2026-12-12-para-format"' in worker, "BUILD 2026-12-12-para-format")
+    check('const BUILD = "2026-12-18' in worker, "BUILD 2026-12-18…")
 
     print()
     for s in SKIPS:

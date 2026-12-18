@@ -69,7 +69,7 @@
 
 const BASE_MEMBERS = ["연주", "피클", "제미나이", "오픈라우터", "코히어", "클라우드플레어"];
 // 배포 확인용 — /health 의 build 값으로 지금 어느 코드가 살아 있는지 본다.
-const BUILD = "2026-12-18-notice";
+const BUILD = "2026-12-18-notice-log";
 const BOT_NAMES = new Set([
   "피클", "챗GPT", "클로드", "제미나이", "오픈라우터", "코히어", "클라우드플레어", "클플", "깃허브", "그록",
 ]);
@@ -204,6 +204,8 @@ export default {
       if (path === "/api/notice/add" && request.method === "POST") return await apiNoticeAdd(request, env);
       if (path === "/api/notice/delete" && request.method === "POST") return await apiNoticeDelete(request, env);
       if (path === "/api/notice/check" && request.method === "POST") return await apiNoticeCheck(request, env, ctx);
+      if (path === "/api/logs" && request.method === "GET") return await apiLogs(url, env);
+      if (path === "/api/log/add" && request.method === "POST") return await apiLogAdd(request, env);
       if (path === "/api/upload" && request.method === "POST") return await apiUpload(request, env);
       if (path === "/api/file" && request.method === "GET") return await apiFile(request, env);
       if (path === "/health") {
@@ -564,11 +566,27 @@ function formatNoticesBlock(notices) {
   return `[방 공지사항 (Notice) — 놓치면 안 되는 사항]\n${items.join("\n")}\n\n`;
 }
 
-function buildPrompt(history, who, text, name, notices) {
+// 2026-12-18 연주 님: "각자의 로그에 남기는 거야. 알지? 보여질 필요없어."
+// 공지 체크 결과는 방 대화가 아니라 각 AI의 개인 로그(room.logs[name])에만 쌓이고,
+// 그 AI가 답할 때 자기 로그로 다시 읽는다(화면에는 보이지 않는다).
+const MAX_LOGS_PER_AI = 30;
+
+function formatMyLogsBlock(name, logs) {
+  if (!Array.isArray(logs) || !logs.length) return "";
+  const items = logs.slice(-8).map((e) => {
+    const day = String((e && e.at) || "").slice(0, 10);
+    const kind = e && e.kind === "notice" ? "공지 체크" : "기록";
+    return `- ${day ? day + " " : ""}${kind}: ${String((e && e.text) || "").replace(/\s+/g, " ").trim()}`;
+  });
+  return `[${name}의 내 로그 — 전에 내가 확인하고 남긴 기록]\n${items.join("\n")}\n\n`;
+}
+
+function buildPrompt(history, who, text, name, notices, myLogs) {
   const noticeBlock = formatNoticesBlock(notices);
+  const logBlock = formatMyLogsBlock(name, myLogs);
   const lines = history.map((m) => `${m.who}: ${m.text}`);
   const convo = lines.length ? lines.join("\n") : "(아직 대화가 없어요)";
-  return `${noticeBlock}최근 대화:\n${convo}\n\n새 메시지 — ${who}: ${text}\n\n위 흐름을 이어서 ${name}로서 답해 줘.`;
+  return `${noticeBlock}${logBlock}최근 대화:\n${convo}\n\n새 메시지 — ${who}: ${text}\n\n위 흐름을 이어서 ${name}로서 답해 줘.`;
 }
 
 function cleanReply(name, text) {
@@ -874,14 +892,15 @@ function quotaNotice(name, err) {
   return said[kind] || said.any || `${name} 무료 한도에 걸렸어요. 한도가 풀릴 예정이니 그때 다시 뵙겠습니다!`;
 }
 
-function askProvider(env, name, allMsgs, who, text, notices) {
+function askProvider(env, name, allMsgs, who, text, notices, logs) {
   const cfg = providerConfig(env, name);
   if (!cfg) return Promise.resolve({ who: name, text: noteFor(name) });
   // 인사 지시 없이 기본 프롬프트 그대로 부른다(2026-12-12 인사 규칙 제거).
   const system = SYSTEM_PROMPT.replace("{name}", name);
   // AI 마다 읽을 구간이 다르다 — 자기 마지막 발언 이후를 읽어, 빠졌던 동안의 대화를 따라잡는다.
   const history = historyFor(name, allMsgs);
-  const prompt = buildPrompt(history, who, text, name, notices);
+  const myLogs = logs && typeof logs === "object" ? logs[name] : null;
+  const prompt = buildPrompt(history, who, text, name, notices, myLogs);
 
   const asker = ASKERS[name] || askOpenRouter;
   const task = asker(cfg, system, prompt);
@@ -903,9 +922,9 @@ function askProvider(env, name, allMsgs, who, text, notices) {
 }
 
 /** waitUntil 안에서 돌아가는 답장 생성 — 끝나면 한 번에 저장. allMsgs 는 방의 전체 대화. */
-async function generateReplies(env, k, who, text, names, allMsgs, notices) {
+async function generateReplies(env, k, who, text, names, allMsgs, notices, logs) {
   const results = await Promise.all(
-    names.map((name) => askProvider(env, name, allMsgs, who, text, notices))
+    names.map((name) => askProvider(env, name, allMsgs, who, text, notices, logs))
   );
   try {
     await appendMessages(env, k, results);
@@ -974,9 +993,7 @@ async function runNoticeCheck(env, k, force = false) {
   if (!names.length) return { ok: true, skipped: "no_ais" };
 
   const noticeBlock = formatNoticesBlock(notices);
-  const checkPrompt =
-    `${noticeBlock}[정기 공지 체크]\n` +
-    `등록된 공지사항(Notice)을 확인하고, 놓치지 말아야 할 핵심 사항을 숙지했음을 1~2문장으로 간결하게 새 로그로 남겨 줘.`;
+  const allLogs = room.logs && typeof room.logs === "object" ? room.logs : {};
 
   const results = await Promise.all(
     names.map((name) => {
@@ -984,10 +1001,15 @@ async function runNoticeCheck(env, k, force = false) {
       if (!cfg) return Promise.resolve(null);
       const system = SYSTEM_PROMPT.replace("{name}", name);
       const asker = ASKERS[name] || askOpenRouter;
+      // 내 로그만 보여 준다 — 남의 로그는 넣지 않는다.
+      const checkPrompt =
+        `${noticeBlock}${formatMyLogsBlock(name, allLogs[name])}[정기 공지 체크]\n` +
+        `등록된 공지사항(Notice)을 다시 확인했어. 놓치지 말아야 할 핵심 사항을 숙지했음을 1~2문장으로 간결하게 적어 줘. ` +
+        `이 문장은 방 대화가 아니라 ${name}의 내 로그에만 기록돼.`;
       return asker(cfg, system, checkPrompt)
         .then((reply) => {
           const cleaned = cleanReply(name, reply);
-          return cleaned ? { who: name, text: `[공지 체크] ${cleaned}` } : null;
+          return cleaned ? { who: name, text: cleaned } : null;
         })
         .catch(() => null);
     })
@@ -995,12 +1017,18 @@ async function runNoticeCheck(env, k, force = false) {
 
   const valid = results.filter(Boolean);
   const freshRoom = await readRoom(env, k);
-  freshRoom.last_notice_check = nowIso();
-  await writeRoom(env, k, freshRoom);
-  if (valid.length) {
-    await appendMessages(env, k, valid);
+  const at = nowIso();
+  if (!freshRoom.logs || typeof freshRoom.logs !== "object" || Array.isArray(freshRoom.logs)) {
+    freshRoom.logs = {};
   }
-  return { ok: true, count: valid.length, last_notice_check: freshRoom.last_notice_check };
+  for (const r of valid) {
+    const list = Array.isArray(freshRoom.logs[r.who]) ? freshRoom.logs[r.who] : [];
+    list.push({ at: at, kind: "notice", text: r.text });
+    freshRoom.logs[r.who] = list.slice(-MAX_LOGS_PER_AI);
+  }
+  freshRoom.last_notice_check = at;
+  await writeRoom(env, k, freshRoom);
+  return { ok: true, count: valid.length, last_notice_check: at };
 }
 
 /* ------------------------------------------------ 메시지 수정 */
@@ -1147,6 +1175,41 @@ async function apiNoticeDelete(request, env) {
   return json({ ok: true, id: res.id, nrev: res.nrev, notices: room.notices || [] });
 }
 
+// 각 AI의 개인 로그(공지 체크 기록 등) — 화면에 보여 주지 않고 확인용으로만 읽는다.
+async function apiLogs(url, env) {
+  const k = cleanRoom(url.searchParams.get("k"));
+  const room = await readRoom(env, k);
+  const logs = room.logs && typeof room.logs === "object" && !Array.isArray(room.logs) ? room.logs : {};
+  return json({ ok: true, room: k, logs: logs, last_notice_check: room.last_notice_check || null, now: nowIso() });
+}
+
+/** POST /api/log/add {k, who, text, kind?} — 한 사람의 개인 로그에 한 줄 쌓는다(방에는 안 보임). */
+function applyLogAdd(room, who, text, kind, at) {
+  const name = String(who || "").trim().slice(0, 32);
+  const clean = String(text || "").trim().slice(0, MAX_TEXT);
+  if (!name || !clean) return { ok: false, code: 400, error: "who and text are required" };
+  if (!room.logs || typeof room.logs !== "object" || Array.isArray(room.logs)) room.logs = {};
+  const list = Array.isArray(room.logs[name]) ? room.logs[name] : [];
+  list.push({ at: at || nowIso(), kind: kind === "notice" ? "notice" : "note", text: clean });
+  room.logs[name] = list.slice(-MAX_LOGS_PER_AI);
+  return { ok: true, who: name, count: room.logs[name].length };
+}
+
+async function apiLogAdd(request, env) {
+  let data = {};
+  try {
+    data = await request.json();
+  } catch (e) {
+    return json({ ok: false, error: "JSON 본문을 읽지 못했어요" }, 400);
+  }
+  const k = cleanRoom(data.k);
+  const room = await readRoom(env, k);
+  const res = applyLogAdd(room, data.who, data.text, data.kind, nowIso());
+  if (!res.ok) return json({ ok: false, error: res.error }, res.code);
+  await writeRoom(env, k, room);
+  return json({ ok: true, who: res.who, count: res.count });
+}
+
 async function apiNoticeCheck(request, env, ctx) {
   let data = {};
   try {
@@ -1283,18 +1346,19 @@ async function apiSend(request, env, ctx) {
 
   const pending = names.filter((n) => !!providerConfig(env, n));
   // 태그 없이 자동으로 부른 경우에는 키 없는 AI 안내를 남기지 않는다(메시지마다 안내가 쌓이지 않게)
-  const notices = asked.auto
+  const noKeyNotes = asked.auto
     ? []
     : names.filter((n) => !providerConfig(env, n)).map((n) => ({ who: n, text: noteFor(n) }));
 
-  const saved = await appendMessages(env, k, [{ who: who, text: text, attachments: attachments }].concat(notices));
+  const saved = await appendMessages(env, k, [{ who: who, text: text, attachments: attachments }].concat(noKeyNotes));
   const userMsg = saved[0];
   const savedNotices = saved.slice(1);
 
-  const notices = Array.isArray(room.notices) ? room.notices : [];
+  const roomNotices = Array.isArray(room.notices) ? room.notices : [];
+  const roomLogs = room.logs && typeof room.logs === "object" ? room.logs : {};
   if (pending.length) {
     // 사용자의 전송은 즉시 끝내고, 답장은 화면의 3초 폴링이 가져간다.
-    ctx.waitUntil(generateReplies(env, k, who, promptText, pending, allHistory, notices));
+    ctx.waitUntil(generateReplies(env, k, who, promptText, pending, allHistory, roomNotices, roomLogs));
   }
 
   return json({

@@ -140,7 +140,7 @@ def main():
     check("generateReplies" not in api and "askProvider" not in api, "수정은 AI를 부르지 않는다")
     check("edits: editsSince(room, esince)" in src, "/api/msgs 가 edits 를 함께 준다")
     build = re.search(r'const BUILD = "([^"]+)"', src)
-    check(bool(build) and build.group(1).startswith("2026-12-12"),
+    check(bool(build) and build.group(1).startswith("2026-12-18"),
           "BUILD 는 이번 배포 표시", build.group(1) if build else "없음")
 
     with open(PAGE, encoding="utf-8") as f:

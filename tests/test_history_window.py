@@ -130,7 +130,7 @@ def main():
     # 8) apiSend 가 방 전체를 넘기는지 (소스 확인)
     if "room.msgs.map((m) => ({" not in src:
         FAILS.append("apiSend 가 방 전체를 넘기지 않아요(최근 15개만 자르는 듯)")
-    if "generateReplies(env, k, who, promptText, pending, allHistory)" not in src:
+    if "generateReplies(env, k, who, promptText, pending, allHistory" not in src:
         FAILS.append("generateReplies 에 전체 대화(allHistory)를 넘기지 않아요")
     if "historyFor(name, allMsgs)" not in src:
         FAILS.append("askProvider 가 AI 별 historyFor 를 쓰지 않아요")
