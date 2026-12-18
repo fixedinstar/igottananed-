@@ -1784,7 +1784,7 @@
       });
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
-      toast("AI들에게 공지 체크를 요청했어요");
+      toast("AI들이 각자 자기 로그에 공지 확인을 남겨요");
     } catch (err){
       toast("공지 체크 실패 · " + String((err && err.message) || "연결 확인"));
     } finally {
